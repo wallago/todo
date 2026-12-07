@@ -79,7 +79,9 @@ ways:
 
 - As a Tauri app, which carries its own build, so it opens with no network: `just web::tauri-dev`
   opens it in a desktop window, and `just web::apk` builds a signed APK for an arm64 phone (in
-  `nix develop .#android`; `just web::android-keystore` makes the signing key, once). It asks for the
+  `nix develop .#android`; `just web::android-keystore` makes the signing key, once). Each GitHub
+  release carries it too: `just release X` opens the release PR, `just release-publish X` tags
+  main once it's merged, and `cd.yml` attaches the APK and the Linux and macOS binaries. It asks for the
   server's URL and token once. todo-server lets its origins (`tauri://localhost`,
   `http(s)://tauri.localhost`) call the API.
 - In a browser: todo-server serves it at `/` when `[web] dir` points at the build

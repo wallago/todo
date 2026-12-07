@@ -91,6 +91,9 @@
               # npx, for `just mcp-inspect`
               nodejs
               git-cliff
+              # `just release`: opens the release PR, bumps the versions.
+              gh
+              cargo-edit
             ];
           in
           {

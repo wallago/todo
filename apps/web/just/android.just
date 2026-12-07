@@ -50,7 +50,7 @@ apk OUT=".": install
     test "${#unsigned[@]}" -eq 1 || fail "expected one unsigned APK, found: ${unsigned[*]}"
     version="$(node -p 'require("./package.json").version')"
     mkdir -p "{{ OUT }}"
-    apk="{{ OUT }}/web-v$version.apk"
+    apk="{{ OUT }}/todo-v$version.apk"
     aligned="$(mktemp --suffix .apk)"
     trap 'rm -f "$aligned"' EXIT
     # 16 KB pages for the native library, which Android 15+ phones want.
