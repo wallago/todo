@@ -14,12 +14,16 @@ import { Api, sync } from "./sync";
 import { isoDate, type NewTodo, type Status, type TodoPatch } from "./todo";
 
 /** Where things are kept in the browser. */
-export const KEYS = { token: "todo.token", replica: "todo.replica" } as const;
+export const KEYS = {
+  token: "todo.token",
+  server: "todo.server",
+  replica: "todo.replica",
+} as const;
 
 /** What the page shows. */
 export interface State {
   replica: Replica;
-  /** Why the last sync stopped: `offline`, `no token`, ... */
+  /** Why the last sync stopped: `offline`, `no token`, `no server`, ... */
   problem: string | null;
   /** The last change the server refused. */
   refused: string | null;
@@ -27,6 +31,10 @@ export interface State {
   syncing: boolean;
   /** The server token, empty until set. */
   token: string;
+  /** The server's URL; empty means the site this page came from. */
+  server: string;
+  /** Not served by todo-server (the Tauri app): `server` must be set. */
+  native: boolean;
 }
 
 /** The parts of `Storage` the store uses, so tests can pass a fake. */
@@ -40,7 +48,7 @@ export class Store {
   #running: Promise<void> | null = null;
   #again = false;
 
-  constructor(storage: Storage, fetchFn?: typeof fetch) {
+  constructor(storage: Storage, fetchFn?: typeof fetch, native = false) {
     this.#storage = storage;
     this.#fetch = fetchFn;
     this.#state = {
@@ -49,6 +57,8 @@ export class Store {
       refused: null,
       syncing: false,
       token: read(storage, KEYS.token) ?? "",
+      server: read(storage, KEYS.server) ?? "",
+      native,
     };
   }
 
@@ -83,9 +93,11 @@ export class Store {
     this.#change(deleteTodo(this.#state.replica, id));
   }
 
-  setToken(token: string): void {
+  /** Saves where the server is and its token, then syncs. */
+  connect(server: string, token: string): void {
+    write(this.#storage, KEYS.server, server);
     write(this.#storage, KEYS.token, token);
-    this.#set({ token });
+    this.#set({ server, token });
     void this.syncNow();
   }
 
@@ -118,12 +130,16 @@ export class Store {
   }
 
   async #syncOnce(): Promise<void> {
-    const { token } = this.#state;
+    const { token, server, native } = this.#state;
+    if (native && !server) {
+      this.#set({ problem: "no server" });
+      return;
+    }
     if (!token) {
       this.#set({ problem: "no token" });
       return;
     }
-    const api = new Api(token, this.#fetch);
+    const api = new Api(token, server, this.#fetch);
     const outcome = await sync(
       api,
       () => this.#state.replica,

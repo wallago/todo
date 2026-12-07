@@ -12,7 +12,8 @@ after the repo-wide checks.
 
 - `apps/server/`: its recipes run as `server::<recipe>`.
 - `apps/tui/`: its recipes run as `tui::<recipe>`.
-- `apps/web/`: Vite + React + TypeScript web app (PWA), pnpm; its recipes run
+- `apps/web/`: Vite + React + TypeScript web app, pnpm, wrapped in a Tauri 2 app
+  (`src-tauri/`, its own Cargo workspace) for desktop and Android; its recipes run
   as `web::<recipe>`. todo-server serves its `dist/` at `/` from `[web] dir`.
 
 The libraries the apps share live in `crates/` (core, md, store, client);
@@ -20,13 +21,13 @@ The libraries the apps share live in `crates/` (core, md, store, client);
 
 ## Layout
 
-- `flake.nix`: dev shell (`nix develop`) and the lean CI shell (`nix develop .#ci`). Tools the checks run go in `ciTools`, editor-only ones in `devTools`. Packages, NixOS (`nixosModules.server`) and home-manager (`homeModules.tui`) modules come from `nix/`.
+- `flake.nix`: dev shell (`nix develop`), the lean CI shell (`nix develop .#ci`) and the Android shell (`nix develop .#android`: SDK, NDK, JDK for `just web::apk`). Tools the checks run go in `ciTools`, editor-only ones in `devTools`. Packages, NixOS (`nixosModules.server`) and home-manager (`homeModules.tui`) modules come from `nix/`.
 - `crates/core`: the `Todo` type and its rules, no I/O.
 - `crates/store`: the SQLite store, its migrations and sync counter; the server is its only user.
 - `crates/client`: request/response types and the HTTP client, shared by the server and the TUI.
 - `apps/server/src/server/`: axum routes (`todos.rs`, `agenda.rs`), auth, OAuth, and MCP at `/mcp` (`mcp.rs`).
 - `apps/tui/src/tui/`: the TUI; `replica.rs` is the offline copy and its queue of changes.
-- `apps/web/src/`: the web app; `replica.ts` and `sync.ts` mirror the TUI's offline copy and sync, `store.ts` keeps them in `localStorage`; `sw.ts` is the service worker; `badge.ts` puts the count of todos due today or late on the installed app's icon: the Badging API on desktop, one quiet notification per due todo on Android (its launcher counts notifications).
+- `apps/web/src/`: the web app; `replica.ts` and `sync.ts` mirror the TUI's offline copy and sync, `store.ts` keeps them in `localStorage`, with the server's URL (empty: the site the page came from; required in the Tauri app); `public/sw.js` only unregisters the service worker of the old PWA.
 - `nix/web.nix`: builds the web app. Its `pnpmDeps` hash changes with `apps/web/pnpm-lock.yaml`: after a dependency change, set `hash = lib.fakeHash`, build `.#web`, and paste the hash it reports.
 - `.github/workflows/ci.yml`: one job per `just ci` recipe, each run in the flake's CI shell, plus the Nix flake check and the commit-format check.
 

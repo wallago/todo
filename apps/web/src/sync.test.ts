@@ -13,7 +13,7 @@ function server(answer: (method: string, path: string) => Response | Promise<Res
     calls.push(call);
     return answer(init?.method ?? "GET", String(input));
   };
-  return { calls, api: new Api("secret", fetchFn as typeof fetch) };
+  return { calls, api: new Api("secret", "", fetchFn as typeof fetch) };
 }
 
 const json = (status: number, body: unknown) =>
@@ -122,11 +122,23 @@ describe("sync", () => {
 
   test("sends the token", async () => {
     let auth: string | null = null;
-    const api = new Api("secret", (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const api = new Api("secret", "", (async (_input: RequestInfo | URL, init?: RequestInit) => {
       auth = new Headers(init?.headers).get("Authorization");
       return json(200, { cursor: 0 });
     }) as typeof fetch);
     await api.changes(0);
     expect(auth).toBe("Bearer secret");
+  });
+
+  test("calls the server's URL when one is set", async () => {
+    const urls: string[] = [];
+    const api = new Api("secret", "https://todo.example.com/", (async (
+      input: RequestInfo | URL,
+    ) => {
+      urls.push(String(input));
+      return json(200, { cursor: 0 });
+    }) as typeof fetch);
+    await api.changes(0);
+    expect(urls).toEqual(["https://todo.example.com/api/sync?since=0"]);
   });
 });
