@@ -26,7 +26,7 @@ apk OUT=".": install
     fail() { echo "✗ $1" >&2; exit 1; }
     test -n "${ANDROID_HOME:-}" || fail "no Android SDK: run it in \`nix develop .#android\`"
     keystore="${ANDROID_KEYSTORE:-$HOME/.config/android-keys/todo.jks}"
-    test -f "$keystore" || fail "no key at $keystore: run \`just android-keystore\` first"
+    test -f "$keystore" || fail "no key at $keystore: run \`just web::android-keystore\` first"
     if [ -z "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
         read -rsp "Password of $keystore: " ANDROID_KEYSTORE_PASSWORD
         echo
