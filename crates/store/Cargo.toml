@@ -1,6 +1,6 @@
 [package]
 name         = "todo-store"
-version      = "0.2.0"
+version      = "0.2.1"
 description  = "Owns the todo database (SQLite): topics, todos, and the one-time vault import."
 authors      = ["wallago <tbd@gmail.com>"]
 license      = "MIT OR Apache-2.0"

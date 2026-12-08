@@ -1,6 +1,6 @@
 [package]
 name         = "todo-md"
-version      = "0.2.0"
+version      = "0.2.1"
 description  = "Reads todos from Obsidian markdown notes, for the one-time import. No I/O."
 authors      = ["wallago <tbd@gmail.com>"]
 license      = "MIT OR Apache-2.0"
