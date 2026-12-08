@@ -192,7 +192,11 @@
                   buildTools = "36.0.0";
                   ndk = "29.0.14206865";
                   android = androidPkgs.androidenv.composeAndroidPackages {
-                    platformVersions = [ "37.0" ];
+                    # 36: what Tauri's own Android library and its plugins compile against.
+                    platformVersions = [
+                      "36"
+                      "37.0"
+                    ];
                     buildToolsVersions = [ buildTools ];
                     includeNDK = true;
                     ndkVersions = [ ndk ];
