@@ -44,7 +44,13 @@ beforeEach(() => {
 describe("App", () => {
   test("asks for the token first", () => {
     render(<App store={new Store(storage(), offline)} />);
-    expect(screen.getByRole("dialog", { name: "Server token" })).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Server" })).toBeDefined();
+  });
+
+  test("the desktop or Android app asks for the server too", () => {
+    render(<App store={new Store(storage({ [KEYS.token]: "t" }), offline, true)} />);
+    expect(screen.getByRole("dialog", { name: "Server" })).toBeDefined();
+    expect(screen.getByRole("textbox", { name: "URL" })).toBeDefined();
   });
 
   test("shows what's due today from the saved copy", () => {
@@ -180,7 +186,7 @@ describe("App", () => {
     fireEvent.click(screen.getByRole("button", { name: "Menu" }));
     fireEvent.click(screen.getByRole("button", { name: "Settings" }));
     expect(screen.queryByRole("complementary", { name: "Menu" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Server token" })).toBeDefined();
+    expect(screen.getByRole("dialog", { name: "Server" })).toBeDefined();
   });
 
   test("the History page, from the drawer, counts todos done per day and opens each day", async () => {

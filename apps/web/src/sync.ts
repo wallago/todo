@@ -16,13 +16,15 @@ export class ApiError extends Error {
   }
 }
 
-/** Calls the server's API with the bearer token. */
+/** Calls the server's API at `server` (empty: this site) with the bearer token. */
 export class Api {
   readonly #token: string;
+  readonly #server: string;
   readonly #fetch: typeof fetch;
 
-  constructor(token: string, fetchFn: typeof fetch = (...args) => fetch(...args)) {
+  constructor(token: string, server = "", fetchFn: typeof fetch = (...args) => fetch(...args)) {
     this.#token = token;
+    this.#server = server.replace(/\/+$/, "");
     this.#fetch = fetchFn;
   }
 
@@ -33,7 +35,7 @@ export class Api {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
     }
-    const response = await this.#fetch(path, init);
+    const response = await this.#fetch(`${this.#server}${path}`, init);
     if (!response.ok) {
       let message = response.statusText;
       try {

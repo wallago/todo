@@ -1,0 +1,108 @@
+# Runs on the tag `just release-publish` creates: the GitHub release and its
+# notes already exist, so this only adds what it builds to it.
+name: CD
+on:
+  push:
+    tags:
+      - "v*.*.*"
+permissions:
+  contents: write
+concurrency:
+  group: cd-${{ github.ref }}
+env:
+  CARGO_TERM_COLOR: always
+jobs:
+  binaries:
+    name: Binaries for ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Native runners, so no cross-compiling toolchain to set up.
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Build
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Pack each binary with its licences and checksum
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          bins=(
+            "todo-server"
+            "todo-tui"
+          )
+          mkdir dist
+          for bin in "${bins[@]}"; do
+            dir="$bin-$TAG-$TARGET"
+            mkdir "$dir"
+            cp "target/$TARGET/release/$bin" "$dir"/
+            for doc in LICENSE-* README.md; do
+              if [ -f "$doc" ]; then cp "$doc" "$dir"/; fi
+            done
+            tar -czf "dist/$dir.tar.gz" "$dir"
+            (cd dist && shasum -a 256 "$dir.tar.gz" > "$dir.tar.gz.sha256")
+          done
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/* --clobber
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@v7
+      - name: Install Nix
+        uses: nixbuild/nix-quick-install-action@v35
+      - name: Restore and cache Nix store
+        uses: nix-community/cache-nix-action@v7
+        with:
+          primary-key: nix-android-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+          restore-prefixes-first-match: nix-android-${{ runner.os }}-
+      - name: Cache Gradle
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('flake.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
+      # Needs the ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD
+      # repository secrets: `just web::android-keystore` prints how to set them.
+      - name: Write the signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::no ANDROID_KEYSTORE_BASE64 secret: run just web::android-keystore"
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+      - name: Build and sign the APKs
+        env:
+          ANDROID_KEYSTORE: ${{ runner.temp }}/release.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          nix develop .#android --command just web::apk "$GITHUB_WORKSPACE/dist"
+      - name: Attach them to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/* --clobber

@@ -9,7 +9,7 @@ todo/
 ├── apps/                 # one folder per app, each with its own justfile
 │   ├── server/           # axum HTTP API + MCP at /mcp — sole owner of the database
 │   ├── tui/              # ratatui client, works offline
-│   └── web/              # React web app (PWA) served by the server at /, works offline
+│   └── web/              # React web app: served at /, and a Tauri app (desktop, Android)
 ├── crates/               # libraries the apps share (`just crates` checks them)
 │   ├── core/             # Todo struct, state machine, no I/O
 │   ├── md/               # read-only Obsidian Tasks parser, for `todo-server import`
@@ -74,12 +74,19 @@ pulls `/api/sync` after each change, every 30 s and on `r`. The title bar shows 
 until it gets through. A change the server refuses (a todo deleted elsewhere, say) is dropped, shown as
 `refused: ...`, and undone by a full resync. Ticking a recurring todo offline: its next one appears once synced.
 
-The web app (`apps/web`) does the same in the browser: the copy and its queue live in `localStorage`,
-and a service worker keeps the app itself, so it opens with no network. Install it from the browser
-menu ("Add to home screen") to get it as an app on a phone. It asks for the server token once.
-todo-server serves it at `/` when `[web] dir` points at the build (`just web::build` writes
-`apps/web/dist`; the NixOS module sets it to the `web` package). The page itself needs no token;
-its API calls do.
+The web app (`apps/web`) does the same: the copy and its queue live in `localStorage`. It runs two
+ways:
+
+- As a Tauri app, which carries its own build, so it opens with no network: `just web::tauri-dev`
+  opens it in a desktop window, and `just web::apk` builds a signed APK for an arm64 phone (in
+  `nix develop .#android`; `just web::android-keystore` makes the signing key, once). Each GitHub
+  release carries it too: `just release X` opens the release PR, `just release-publish X` tags
+  main once it's merged, and `cd.yml` attaches the APK and the Linux and macOS binaries. It asks for the
+  server's URL and token once. todo-server lets its origins (`tauri://localhost`,
+  `http(s)://tauri.localhost`) call the API.
+- In a browser: todo-server serves it at `/` when `[web] dir` points at the build
+  (`just web::build` writes `apps/web/dist`; the NixOS module sets it to the `web` package). It
+  asks for the token once. The page itself needs no token; its API calls do.
 
 ### Import from Obsidian
 

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from "react";
-import { updateBadge } from "./badge";
 import { BottomBar, Drawer, GearButton } from "./components/Nav";
 import {
   DoneDayPage,
@@ -11,6 +10,7 @@ import {
 } from "./components/Pages";
 import { type Fields, parseTags, patchOf, TodoForm } from "./components/TodoForm";
 import { TokenForm } from "./components/TokenForm";
+import { updateDue } from "./notify";
 import type { Entry } from "./replica";
 import { TABS, tabOf, useRoute } from "./route";
 import { type Store, useStore } from "./store";
@@ -46,15 +46,15 @@ function useAutoSync(store: Store) {
 
 /** The app: header, the page the URL names, and the add/edit form. */
 export function App({ store }: { store: Store }) {
-  const { replica, problem, refused, syncing, token } = useStore(store);
+  const { replica, problem, refused, syncing, token, server, native } = useStore(store);
   const route = useRoute();
   // `null`: adding a todo; an entry: editing it; `undefined`: closed.
   const [editing, setEditing] = useState<Entry | null | undefined>(undefined);
-  const [settings, setSettings] = useState(!token);
+  const [settings, setSettings] = useState(!token || (native && !server));
   const [drawer, setDrawer] = useState(false);
   useAutoSync(store);
-  // Every sync and local change makes a new copy, so the icon follows both.
-  useEffect(() => void updateBadge(replica.todos, isoDate()), [replica]);
+  // Every sync and local change makes a new copy, so the notifications follow both.
+  useEffect(() => void updateDue(replica.todos, isoDate()), [replica]);
   const tab = tabOf(route);
   useSwipe(
     (step) => {
@@ -157,10 +157,12 @@ export function App({ store }: { store: Store }) {
       )}
       {settings && (
         <TokenForm
+          server={server}
           token={token}
+          native={native}
           pending={replica.outbox.length}
-          onSave={(value) => {
-            store.setToken(value);
+          onSave={(url, value) => {
+            store.connect(url, value);
             setSettings(false);
           }}
           onReset={() => {
@@ -168,7 +170,7 @@ export function App({ store }: { store: Store }) {
             setSettings(false);
           }}
           onClose={() => setSettings(false)}
-          onNotify={() => void updateBadge(replica.todos, isoDate())}
+          onNotify={() => void updateDue(replica.todos, isoDate())}
         />
       )}
     </>

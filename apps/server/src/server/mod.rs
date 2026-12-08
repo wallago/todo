@@ -2,7 +2,14 @@
 
 use std::path::Path;
 
-use axum::{Router, http::StatusCode, middleware, routing::get, serve};
+use axum::{
+    Router,
+    http::{HeaderValue, Method, StatusCode, header},
+    middleware,
+    routing::get,
+    serve,
+};
+use tower_http::cors::CorsLayer;
 
 use crate::{
     app::AppState,
@@ -28,6 +35,24 @@ mod web;
 /// Liveness probe: answers as long as the server is up.
 async fn health() -> StatusCode {
     StatusCode::OK
+}
+
+/// Origins of the Tauri app's page: `tauri://localhost` on Linux and macOS,
+/// `http://tauri.localhost` on Android and Windows (`https` with
+/// `useHttpsScheme`). The browser build is served from here: same origin.
+const APP_ORIGINS: [&str; 3] = [
+    "tauri://localhost",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+];
+
+/// Lets the Tauri app call the API from its own origin. Outermost, so a
+/// preflight is answered before the token check, which it carries no token for.
+fn cors() -> CorsLayer {
+    CorsLayer::new()
+        .allow_origin(APP_ORIGINS.map(HeaderValue::from_static))
+        .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
+        .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
 }
 
 /// Global server routes. With `tokens`, `/api` and `/mcp` need the main
@@ -61,7 +86,11 @@ fn routes(
     if let Some(dir) = web {
         router = router.merge(web::routes(dir));
     }
-    router.merge(protected).merge(readable).with_state(state)
+    router
+        .merge(protected)
+        .merge(readable)
+        .layer(cors())
+        .with_state(state)
 }
 
 /// Start web services. Returns on Ctrl-C or SIGTERM (systemd stop).
@@ -186,6 +215,46 @@ mod tests {
             .body(Body::empty())
             .expect("valid request");
         app.oneshot(request).await.expect("infallible")
+    }
+
+    /// A CORS preflight for `GET /api/todos` from `origin`, behind a token.
+    async fn preflight(origin: &str) -> axum::response::Response {
+        let tokens = auth::Tokens {
+            main: auth::Token::from_static("secret"),
+            read: None,
+            oauth: None,
+        };
+        let (_state, app) = test_router("", Some(tokens));
+        let request = Request::options("/api/todos")
+            .header(header::ORIGIN, origin)
+            .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET")
+            .header(header::ACCESS_CONTROL_REQUEST_HEADERS, "authorization")
+            .body(Body::empty())
+            .expect("valid request");
+        app.oneshot(request).await.expect("infallible")
+    }
+
+    #[tokio::test]
+    async fn lets_the_tauri_app_call_the_api() {
+        for origin in APP_ORIGINS {
+            let response = preflight(origin).await;
+            assert_eq!(response.status(), StatusCode::OK, "{origin}");
+            assert_eq!(
+                response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+                origin,
+                "{origin}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn other_sites_get_no_cors_headers() {
+        let response = preflight("https://example.com").await;
+        assert!(
+            !response
+                .headers()
+                .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+        );
     }
 
     #[tokio::test]

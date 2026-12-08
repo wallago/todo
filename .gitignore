@@ -17,6 +17,11 @@ node_modules/
 dist/
 *.tsbuildinfo
 
+# ── Tauri ────────────────────────────────────────────────────
+# What `cargo tauri` generates from `tauri.conf.json`: schemas, and the
+# Android project. `src-tauri/Cargo.lock` is committed on purpose.
+**/src-tauri/gen/
+
 # ── Secrets ──────────────────────────────────────────────────
 # kulala: put the prod token here, e.g. {"prod": {"token": "..."}}
 http-client.private.env.json
