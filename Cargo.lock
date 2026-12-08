@@ -3162,7 +3162,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "todo-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "pretty_assertions",
@@ -3176,7 +3176,7 @@ dependencies = [
 
 [[package]]
 name = "todo-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "pretty_assertions",
@@ -3187,7 +3187,7 @@ dependencies = [
 
 [[package]]
 name = "todo-md"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "pretty_assertions",
@@ -3196,7 +3196,7 @@ dependencies = [
 
 [[package]]
 name = "todo-server"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -3230,7 +3230,7 @@ dependencies = [
 
 [[package]]
 name = "todo-store"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "chrono",
  "pretty_assertions",
@@ -3246,7 +3246,7 @@ dependencies = [
 
 [[package]]
 name = "todo-tui"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "better-panic",
  "chrono",
