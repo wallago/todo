@@ -10,10 +10,12 @@ import {
 } from "./components/Pages";
 import { type Fields, parseTags, patchOf, TodoForm } from "./components/TodoForm";
 import { TokenForm } from "./components/TokenForm";
+import { updateDue } from "./notify";
 import type { Entry } from "./replica";
 import { TABS, tabOf, useRoute } from "./route";
 import { type Store, useStore } from "./store";
 import { useSwipe } from "./swipe";
+import { isoDate } from "./todo";
 
 /** How often the app syncs on its own while it's on screen. */
 const AUTO_SYNC_MS = 30_000;
@@ -51,6 +53,8 @@ export function App({ store }: { store: Store }) {
   const [settings, setSettings] = useState(!token || (native && !server));
   const [drawer, setDrawer] = useState(false);
   useAutoSync(store);
+  // Every sync and local change makes a new copy, so the notifications follow both.
+  useEffect(() => void updateDue(replica.todos, isoDate()), [replica]);
   const tab = tabOf(route);
   useSwipe(
     (step) => {
@@ -166,6 +170,7 @@ export function App({ store }: { store: Store }) {
             setSettings(false);
           }}
           onClose={() => setSettings(false)}
+          onNotify={() => void updateDue(replica.todos, isoDate())}
         />
       )}
     </>

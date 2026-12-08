@@ -1,7 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may call: nothing beyond Tauri's core.",
+  "description": "What the main window may call: Tauri's core and the plugins the app registers.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "notification:default",
+    "core:default"
+  ]
 }

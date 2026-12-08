@@ -4,7 +4,9 @@
 /// Opens the app's window on the built site and runs until it closes.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    if let Err(err) = tauri::Builder::default().run(tauri::generate_context!()) {
+    let builder = tauri::Builder::default();
+    let builder = builder.plugin(tauri_plugin_notification::init());
+    if let Err(err) = builder.run(tauri::generate_context!()) {
         eprintln!("error: {err}");
         std::process::exit(1);
     }

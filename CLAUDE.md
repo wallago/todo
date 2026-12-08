@@ -27,7 +27,7 @@ The libraries the apps share live in `crates/` (core, md, store, client);
 - `crates/client`: request/response types and the HTTP client, shared by the server and the TUI.
 - `apps/server/src/server/`: axum routes (`todos.rs`, `agenda.rs`), auth, OAuth, and MCP at `/mcp` (`mcp.rs`).
 - `apps/tui/src/tui/`: the TUI; `replica.rs` is the offline copy and its queue of changes.
-- `apps/web/src/`: the web app; `replica.ts` and `sync.ts` mirror the TUI's offline copy and sync, `store.ts` keeps them in `localStorage`, with the server's URL (empty: the site the page came from; required in the Tauri app); `public/sw.js` only unregisters the service worker of the old PWA.
+- `apps/web/src/`: the web app; `replica.ts` and `sync.ts` mirror the TUI's offline copy and sync, `store.ts` keeps them in `localStorage`, with the server's URL (empty: the site the page came from; required in the Tauri app); `public/sw.js` only unregisters the service worker of the old PWA. `notify.ts` posts one quiet notification per due todo (Android's launcher counts them on the icon) through the notification plugin's global API (`withGlobalTauri`), only in the Tauri app.
 - `nix/web.nix`: builds the web app. Its `pnpmDeps` hash changes with `apps/web/pnpm-lock.yaml`: after a dependency change, set `hash = lib.fakeHash`, build `.#web`, and paste the hash it reports.
 - `just/release.just`: `just release X` opens the release PR (version bump and `CHANGELOG.md`), `just release-publish X` tags main once it is merged.
 - `.github/workflows/cd.yml`: on a `v*` tag, builds `todo-server` and `todo-tui` and the signed APK (`just web::apk`, needs the `ANDROID_KEYSTORE_*` secrets) and attaches them to the GitHub release.

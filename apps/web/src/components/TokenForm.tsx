@@ -9,10 +9,50 @@ interface Props {
   onSave: (server: string, token: string) => void;
   onReset: () => void;
   onClose: () => void;
+  /** Notifications were just allowed: post the due ones. */
+  onNotify: () => void;
+}
+
+/**
+ * Asks for notifications, which put the due count on the app's icon on
+ * Android. In the app only: tauri-plugin-notification stands in for the
+ * Web `Notification` API there. Asking needs a tap, so it's a button.
+ */
+function NotifyRow({ onNotify }: { onNotify: () => void }) {
+  const [state, setState] = useState(() =>
+    typeof Notification === "undefined" ? "granted" : Notification.permission,
+  );
+  if (state === "granted") return null;
+  if (state === "denied") {
+    return <p>Notifications are blocked: allow them in the app's settings to see the due count.</p>;
+  }
+  return (
+    <p>
+      <button
+        type="button"
+        onClick={async () => {
+          const answer = await Notification.requestPermission();
+          setState(answer);
+          if (answer === "granted") onNotify();
+        }}
+      >
+        Show due todos as notifications
+      </button>
+    </p>
+  );
 }
 
 /** Where the server is, its token, and a way to start the local copy over. */
-export function TokenForm({ server, token, native, pending, onSave, onReset, onClose }: Props) {
+export function TokenForm({
+  server,
+  token,
+  native,
+  pending,
+  onSave,
+  onReset,
+  onClose,
+  onNotify,
+}: Props) {
   const [url, setUrl] = useState(server);
   const [value, setValue] = useState(token);
   const [confirming, setConfirming] = useState(false);
@@ -46,6 +86,7 @@ export function TokenForm({ server, token, native, pending, onSave, onReset, onC
             onChange={(e) => setValue(e.target.value)}
           />
         </label>
+        {native && <NotifyRow onNotify={onNotify} />}
         {confirming && (
           <p className="warning">
             Forget the local copy and fetch everything again?
