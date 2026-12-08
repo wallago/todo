@@ -1,6 +1,6 @@
 [package]
 name         = "todo-core"
-version      = "0.1.0"
+version      = "0.2.0"
 description  = "Core todo model: plain data, no I/O."
 authors      = ["wallago <tbd@gmail.com>"]
 license      = "MIT OR Apache-2.0"
