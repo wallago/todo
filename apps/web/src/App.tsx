@@ -15,7 +15,7 @@ import type { Entry } from "./replica";
 import { TABS, tabOf, useRoute } from "./route";
 import { type Store, useStore } from "./store";
 import { useSwipe } from "./swipe";
-import { isoDate } from "./todo";
+import { isoDate, starredFirst } from "./todo";
 
 /** How often the app syncs on its own while it's on screen. */
 const AUTO_SYNC_MS = 30_000;
@@ -46,7 +46,8 @@ function useAutoSync(store: Store) {
 
 /** The app: header, the page the URL names, and the add/edit form. */
 export function App({ store }: { store: Store }) {
-  const { replica, problem, refused, syncing, token, server, native } = useStore(store);
+  const { replica, problem, refused, syncing, token, server, native, starred } = useStore(store);
+  const topics = starredFirst(replica.topics, starred);
   const route = useRoute();
   // `null`: adding a todo; an entry: editing it; `undefined`: closed.
   const [editing, setEditing] = useState<Entry | null | undefined>(undefined);
@@ -125,7 +126,12 @@ export function App({ store }: { store: Store }) {
         ) : route.page === "pinned" ? (
           <PinnedPage {...list} />
         ) : route.page === "topics" ? (
-          <TopicsPage topics={replica.topics} todos={replica.todos} />
+          <TopicsPage
+            topics={topics}
+            todos={replica.todos}
+            starred={starred}
+            onStar={(topic) => store.toggleStar(topic)}
+          />
         ) : (
           <DuePage {...list} />
         )}
@@ -146,7 +152,7 @@ export function App({ store }: { store: Store }) {
         <TodoForm
           entry={editing}
           topic={route.page === "topic" ? route.topic : ""}
-          topics={replica.topics}
+          topics={topics}
           onSave={save}
           onDelete={() => {
             if (editing) store.remove(editing.todo.id);
