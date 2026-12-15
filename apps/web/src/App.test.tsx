@@ -122,21 +122,22 @@ describe("App", () => {
       storage({ [KEYS.token]: "t", [KEYS.replica]: saved("buy milk", null) }),
       offline,
     );
-    render(<App store={store} />);
-    // Swipes from `from` to `to`, then waits for the tab that should be active.
-    const swipe = async (from: number, to: number, active: string) => {
-      fireEvent.touchStart(document, { touches: [{ clientX: from, clientY: 200 }] });
-      fireEvent.touchEnd(document, { changedTouches: [{ clientX: to, clientY: 210 }] });
+    const { container } = render(<App store={store} />);
+    // jsdom lays nothing out: give the pages a width, and scroll by hand.
+    const pager = container.querySelector(".pager") as HTMLElement;
+    Object.defineProperty(pager, "clientWidth", { value: 400 });
+    // Scrolls to `left`, then waits for the tab that should be active.
+    const swipe = async (left: number, active: string) => {
+      pager.scrollLeft = left;
+      fireEvent.scroll(pager);
       await waitFor(() =>
         expect(screen.getByRole("link", { name: active }).className).toBe("active"),
       );
     };
-    await swipe(300, 100, "Pinned");
-    await swipe(300, 100, "Topics");
-    await swipe(300, 100, "Topics");
-    await swipe(100, 300, "Pinned");
-    await swipe(200, 220, "Pinned");
-    await swipe(100, 300, "Due");
+    await swipe(400, "Pinned");
+    await swipe(800, "Topics");
+    await swipe(500, "Pinned");
+    await swipe(150, "Due");
   });
 
   test("the Topics page sums up every topic", () => {
