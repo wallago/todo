@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.2 - 2026-12-15
+
+### 🚀 Features
+
+- *(web)* Slide pages on swipe, pull down to sync  by @wallago
+- *(web)* Star topics to list them first  by @wallago
+
+### 🐛 Bug Fixes
+
+- *(web)* Start the topic empty and pick it from a list  by @wallago
+
+
+**Full Changelog**: https://github.com/wallago/todo/compare/v0.2.1...v0.2.2
+
 ## 0.2.1 - 2026-12-08
 
 ### 🐛 Bug Fixes
