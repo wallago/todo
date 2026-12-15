@@ -529,3 +529,27 @@ code {
 .drawer-item:active {
   background: var(--accent-bis);
 }
+
+.topics {
+  max-height: 40vh;
+  overflow: auto;
+  margin: -8px 0 12px;
+  padding: 4px 0;
+  background: var(--bg);
+  border: 1px solid var(--accent-bis);
+  border-radius: 8px;
+}
+
+.topics button {
+  display: block;
+  width: 100%;
+  padding: 10px 8px;
+  text-align: left;
+  border: none;
+  border-radius: 0;
+  background: none;
+}
+
+.topics button[aria-selected="true"] {
+  color: var(--accent);
+}

@@ -145,7 +145,7 @@ export function App({ store }: { store: Store }) {
       {editing !== undefined && (
         <TodoForm
           entry={editing}
-          topic={route.page === "topic" ? route.topic : (replica.topics[0] ?? "")}
+          topic={route.page === "topic" ? route.topic : ""}
           topics={replica.topics}
           onSave={save}
           onDelete={() => {

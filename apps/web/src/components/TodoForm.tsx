@@ -90,7 +90,10 @@ interface Props {
 export function TodoForm({ entry, topic, topics, onSave, onDelete, onClose }: Props) {
   const [fields, setFields] = useState(() => fieldsOf(entry, topic));
   const [deleting, setDeleting] = useState(false);
+  const [picking, setPicking] = useState(false);
   const list = useId();
+  const typed = fields.topic.trim().toLowerCase();
+  const matches = topics.filter((t) => t.toLowerCase().includes(typed));
   const set = <K extends keyof Fields>(key: K, value: Fields[K]) =>
     setFields((old) => ({ ...old, [key]: value }));
   const submit = (event: FormEvent) => {
@@ -115,19 +118,38 @@ export function TodoForm({ entry, topic, topics, onSave, onDelete, onClose }: Pr
           Topic
           <input
             required
-            list={list}
+            role="combobox"
+            aria-expanded={picking && matches.length > 0}
+            aria-controls={list}
             autoComplete="off"
             autoCapitalize="none"
             disabled={Boolean(entry)}
             value={fields.topic}
             onChange={(e) => set("topic", e.target.value)}
+            onFocus={() => setPicking(true)}
+            onBlur={() => setPicking(false)}
           />
         </label>
-        <datalist id={list}>
-          {topics.map((n) => (
-            <option key={n} value={n} />
-          ))}
-        </datalist>
+        {picking && matches.length > 0 && (
+          <div className="topics" id={list} role="listbox">
+            {matches.map((t) => (
+              // `mousedown` keeps the focus, so the input's blur doesn't hide the list first.
+              <button
+                type="button"
+                key={t}
+                role="option"
+                aria-selected={t === fields.topic}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  set("topic", t);
+                  setPicking(false);
+                }}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="row">
           <div className="due">
             <label>
