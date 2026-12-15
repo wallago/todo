@@ -46,7 +46,7 @@ function useAutoSync(store: Store) {
 
 /** The app: header, the page the URL names, and the add/edit form. */
 export function App({ store }: { store: Store }) {
-  const { replica, problem, refused, syncing, token, server, native, starred } = useStore(store);
+  const { replica, problem, refused, token, server, native, starred } = useStore(store);
   const topics = starredFirst(replica.topics, starred);
   const route = useRoute();
   // `null`: adding a todo; an entry: editing it; `undefined`: closed.
@@ -84,6 +84,10 @@ export function App({ store }: { store: Store }) {
     }
     setEditing(undefined);
   };
+  const refresh = () => {
+    store.dismissRefused();
+    return store.syncNow();
+  };
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const status = statusText(problem, replica.outbox.length, refused);
 
@@ -95,17 +99,6 @@ export function App({ store }: { store: Store }) {
         <output className={refused || problem === "token refused" ? "status error" : "status"}>
           {status}
         </output>
-        <button
-          type="button"
-          className={syncing ? "icon spin" : "icon"}
-          aria-label="Sync now"
-          onClick={() => {
-            store.dismissRefused();
-            void store.syncNow();
-          }}
-        >
-          ⟳
-        </button>
       </header>
       {tab < 0 ? (
         <Pager
@@ -119,6 +112,7 @@ export function App({ store }: { store: Store }) {
             ),
           ]}
           onSwipe={() => {}}
+          onRefresh={refresh}
         />
       ) : (
         // A topic's page shows in the Topics pane, done today in the Due pane.
@@ -148,6 +142,7 @@ export function App({ store }: { store: Store }) {
             const next = TABS[index];
             if (next) window.location.hash = next.href;
           }}
+          onRefresh={refresh}
         />
       )}
       <button

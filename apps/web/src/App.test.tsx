@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { App, statusText } from "./App";
 import { addTodo, emptyReplica } from "./replica";
 import { KEYS, Store } from "./store";
@@ -138,6 +138,28 @@ describe("App", () => {
     await swipe(800, "Topics");
     await swipe(500, "Pinned");
     await swipe(150, "Due");
+  });
+
+  test("pulling a page down from its top syncs", async () => {
+    const store = new Store(
+      storage({ [KEYS.token]: "t", [KEYS.replica]: saved("buy milk", null) }),
+      offline,
+    );
+    const { container } = render(<App store={store} />);
+    const sync = vi.spyOn(store, "syncNow");
+    const page = container.querySelector(".pane .content") as HTMLElement;
+    // Pulls from y=100 to `to`, then lets go.
+    const pull = (to: number) => {
+      fireEvent.touchStart(page, { touches: [{ clientX: 200, clientY: 100 }] });
+      fireEvent.touchMove(page, { touches: [{ clientX: 205, clientY: to }] });
+      fireEvent.touchEnd(page, { changedTouches: [{ clientX: 205, clientY: to }] });
+    };
+    pull(140);
+    expect(sync).not.toHaveBeenCalled();
+    pull(300);
+    expect(sync).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status", { name: "Syncing" })).toBeDefined();
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Syncing" })).toBeNull());
   });
 
   test("the Topics page sums up every topic", () => {
