@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { countTodos, dayLabel, doneByDay, isDoneOn, type Todo } from "./todo";
+import { countTodos, dayLabel, doneByDay, isDoneOn, starredFirst, type Todo } from "./todo";
 
 function todo(status: Todo["status"], due: string | null = null): Todo {
   return { id: "x", text: "x", status, priority: "normal", created: "2026-11-01", due };
@@ -49,4 +49,8 @@ test("dayLabel names today, yesterday, then the date", () => {
   expect(dayLabel("2026-11-26", "2026-11-26")).toBe("Today");
   expect(dayLabel("2026-11-25", "2026-11-26")).toBe("Yesterday");
   expect(dayLabel("2026-11-23", "2026-11-26")).toBe("Mon 23 Nov");
+});
+
+test("starred topics come first, each group in its order", () => {
+  expect(starredFirst(["a", "b", "c", "d"], ["d", "b", "gone"])).toEqual(["b", "d", "a", "c"]);
 });

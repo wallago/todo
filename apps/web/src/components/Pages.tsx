@@ -144,8 +144,19 @@ function Tile({ label, value, tone }: { label: string; value: number; tone?: str
   );
 }
 
-/** A card of counts over every todo, then each topic with its own. */
-export function TopicsPage({ topics, todos }: { topics: string[]; todos: Entry[] }) {
+/** A card of counts over every todo, then each topic with its own and a star. */
+export function TopicsPage({
+  topics,
+  todos,
+  starred,
+  onStar,
+}: {
+  /** Starred first, as `starredFirst` orders them. */
+  topics: string[];
+  todos: Entry[];
+  starred: string[];
+  onStar: (topic: string) => void;
+}) {
   if (topics.length === 0) return <p className="empty">No topics yet.</p>;
   const all = countTodos(todos.map((e) => e.todo));
   return (
@@ -165,8 +176,18 @@ export function TopicsPage({ topics, todos }: { topics: string[]; todos: Entry[]
       <ul>
         {topics.map((topic) => {
           const counts = countTodos(todos.filter((e) => e.topic === topic).map((e) => e.todo));
+          const star = starred.includes(topic);
           return (
             <li key={topic} className="topic">
+              <button
+                type="button"
+                className={star ? "icon star on" : "icon star"}
+                aria-label={star ? `Unstar ${topic}` : `Star ${topic}`}
+                aria-pressed={star}
+                onClick={() => onStar(topic)}
+              >
+                {star ? "★" : "☆"}
+              </button>
               <a href={topicHref(topic)}>
                 <span className="name">{topic}</span>
                 <span className="count">

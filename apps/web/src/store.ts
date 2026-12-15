@@ -18,6 +18,7 @@ export const KEYS = {
   token: "todo.token",
   server: "todo.server",
   replica: "todo.replica",
+  starred: "todo.starred",
 } as const;
 
 /** What the page shows. */
@@ -35,6 +36,8 @@ export interface State {
   server: string;
   /** Not served by todo-server (the Tauri app): `server` must be set. */
   native: boolean;
+  /** The topics starred on this device, shown first. */
+  starred: string[];
 }
 
 /** The parts of `Storage` the store uses, so tests can pass a fake. */
@@ -59,6 +62,7 @@ export class Store {
       token: read(storage, KEYS.token) ?? "",
       server: read(storage, KEYS.server) ?? "",
       native,
+      starred: parseStarred(read(storage, KEYS.starred)),
     };
   }
 
@@ -107,6 +111,14 @@ export class Store {
     void this.syncNow();
   }
 
+  /** Stars `topic`, or unstars it; kept on this device only. */
+  toggleStar(topic: string): void {
+    const { starred } = this.#state;
+    const next = starred.includes(topic) ? starred.filter((t) => t !== topic) : [...starred, topic];
+    write(this.#storage, KEYS.starred, JSON.stringify(next));
+    this.#set({ starred: next });
+  }
+
   dismissRefused(): void {
     this.#set({ refused: null });
   }
@@ -146,6 +158,16 @@ export class Store {
       (replica) => this.#set({ replica }),
     );
     this.#set({ problem: outcome.problem, refused: outcome.refused ?? this.#state.refused });
+  }
+}
+
+/** The saved starred topics; anything unreadable is none. */
+function parseStarred(text: string | null): string[] {
+  try {
+    const value: unknown = JSON.parse(text ?? "[]");
+    return Array.isArray(value) ? value.filter((t) => typeof t === "string") : [];
+  } catch {
+    return [];
   }
 }
 

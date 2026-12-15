@@ -154,6 +154,30 @@ describe("App", () => {
     expect(topic.querySelector(".count")?.textContent).toBe("1 open · 1 late");
   });
 
+  test("a starred topic comes first and stays starred", () => {
+    const store = new Store(
+      storage({
+        [KEYS.token]: "t",
+        [KEYS.replica]: JSON.stringify({
+          ...JSON.parse(saved("buy milk", null)),
+          topics: ["projects/demo", "zzz/last"],
+        }),
+      }),
+      offline,
+    );
+    window.location.hash = "#/topics";
+    render(<App store={store} />);
+    const names = () =>
+      screen.getAllByRole("link").flatMap((a) => a.querySelector(".name")?.textContent ?? []);
+    expect(names()).toEqual(["projects/demo", "zzz/last"]);
+    fireEvent.click(screen.getByRole("button", { name: "Star zzz/last" }));
+    expect(names()).toEqual(["zzz/last", "projects/demo"]);
+    expect(
+      screen.getByRole("button", { name: "Unstar zzz/last" }).getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(store.get().starred).toEqual(["zzz/last"]);
+  });
+
   test("a due date can be cleared", async () => {
     const store = new Store(
       storage({ [KEYS.token]: "t", [KEYS.replica]: saved("buy milk", isoDate()) }),

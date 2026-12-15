@@ -184,3 +184,9 @@ export function countTodos(todos: Todo[], today = isoDate()): Counts {
   }
   return counts;
 }
+
+/** `topics` with the starred ones first, each group keeping its order. */
+export function starredFirst(topics: string[], starred: string[]): string[] {
+  const star = new Set(starred);
+  return [...topics.filter((t) => star.has(t)), ...topics.filter((t) => !star.has(t))];
+}

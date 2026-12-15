@@ -306,6 +306,26 @@ li.topic .progress {
   flex-basis: 100%;
 }
 
+li.topic {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+li.topic a {
+  flex: 1;
+  min-width: 0;
+}
+
+li.topic .star {
+  margin-top: 4px;
+  color: var(--muted);
+}
+
+li.topic .star.on {
+  color: var(--accent);
+}
+
 a.done-today {
   display: block;
   margin: 12px 0 4px;
