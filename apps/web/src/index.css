@@ -22,7 +22,13 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--text);
-  padding-bottom: 160px;
+}
+
+/* One screen high: the pages scroll, not the document. */
+#root {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
 }
 
 header {
@@ -124,7 +130,55 @@ button.icon {
   }
 }
 
-main {
+/* Holds the pages and the pull-to-sync circle above them. */
+.pager-frame {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* The circle pulled down from the top of a page to sync. */
+.pull {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--accent);
+  font-size: 22px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 40%);
+  pointer-events: none;
+}
+
+/* Pages side by side, one screen wide each, snapping as they are swiped. */
+.pager {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+/* Each page scrolls on its own, clear of the bottom bar and the add button. */
+.pane {
+  flex: 0 0 100%;
+  overflow-y: auto;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  overscroll-behavior-y: contain;
+  padding-bottom: 160px;
+}
+
+.pane .content {
   padding: 8px 16px;
   max-width: 720px;
   margin: 0 auto;

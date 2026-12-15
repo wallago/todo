@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { App, statusText } from "./App";
 import { addTodo, emptyReplica } from "./replica";
 import { KEYS, Store } from "./store";
@@ -122,21 +122,44 @@ describe("App", () => {
       storage({ [KEYS.token]: "t", [KEYS.replica]: saved("buy milk", null) }),
       offline,
     );
-    render(<App store={store} />);
-    // Swipes from `from` to `to`, then waits for the tab that should be active.
-    const swipe = async (from: number, to: number, active: string) => {
-      fireEvent.touchStart(document, { touches: [{ clientX: from, clientY: 200 }] });
-      fireEvent.touchEnd(document, { changedTouches: [{ clientX: to, clientY: 210 }] });
+    const { container } = render(<App store={store} />);
+    // jsdom lays nothing out: give the pages a width, and scroll by hand.
+    const pager = container.querySelector(".pager") as HTMLElement;
+    Object.defineProperty(pager, "clientWidth", { value: 400 });
+    // Scrolls to `left`, then waits for the tab that should be active.
+    const swipe = async (left: number, active: string) => {
+      pager.scrollLeft = left;
+      fireEvent.scroll(pager);
       await waitFor(() =>
         expect(screen.getByRole("link", { name: active }).className).toBe("active"),
       );
     };
-    await swipe(300, 100, "Pinned");
-    await swipe(300, 100, "Topics");
-    await swipe(300, 100, "Topics");
-    await swipe(100, 300, "Pinned");
-    await swipe(200, 220, "Pinned");
-    await swipe(100, 300, "Due");
+    await swipe(400, "Pinned");
+    await swipe(800, "Topics");
+    await swipe(500, "Pinned");
+    await swipe(150, "Due");
+  });
+
+  test("pulling a page down from its top syncs", async () => {
+    const store = new Store(
+      storage({ [KEYS.token]: "t", [KEYS.replica]: saved("buy milk", null) }),
+      offline,
+    );
+    const { container } = render(<App store={store} />);
+    const sync = vi.spyOn(store, "syncNow");
+    const page = container.querySelector(".pane .content") as HTMLElement;
+    // Pulls from y=100 to `to`, then lets go.
+    const pull = (to: number) => {
+      fireEvent.touchStart(page, { touches: [{ clientX: 200, clientY: 100 }] });
+      fireEvent.touchMove(page, { touches: [{ clientX: 205, clientY: to }] });
+      fireEvent.touchEnd(page, { changedTouches: [{ clientX: 205, clientY: to }] });
+    };
+    pull(140);
+    expect(sync).not.toHaveBeenCalled();
+    pull(300);
+    expect(sync).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status", { name: "Syncing" })).toBeDefined();
+    await waitFor(() => expect(screen.queryByRole("status", { name: "Syncing" })).toBeNull());
   });
 
   test("the Topics page sums up every topic", () => {

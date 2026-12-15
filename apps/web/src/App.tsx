@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { BottomBar, Drawer, GearButton } from "./components/Nav";
+import { Pager } from "./components/Pager";
 import {
   DoneDayPage,
   DuePage,
@@ -14,7 +15,6 @@ import { updateDue } from "./notify";
 import type { Entry } from "./replica";
 import { TABS, tabOf, useRoute } from "./route";
 import { type Store, useStore } from "./store";
-import { useSwipe } from "./swipe";
 import { isoDate, starredFirst } from "./todo";
 
 /** How often the app syncs on its own while it's on screen. */
@@ -46,7 +46,7 @@ function useAutoSync(store: Store) {
 
 /** The app: header, the page the URL names, and the add/edit form. */
 export function App({ store }: { store: Store }) {
-  const { replica, problem, refused, syncing, token, server, native, starred } = useStore(store);
+  const { replica, problem, refused, token, server, native, starred } = useStore(store);
   const topics = starredFirst(replica.topics, starred);
   const route = useRoute();
   // `null`: adding a todo; an entry: editing it; `undefined`: closed.
@@ -57,13 +57,6 @@ export function App({ store }: { store: Store }) {
   // Every sync and local change makes a new copy, so the notifications follow both.
   useEffect(() => void updateDue(replica.todos, isoDate()), [replica]);
   const tab = tabOf(route);
-  useSwipe(
-    (step) => {
-      const next = tab < 0 ? undefined : TABS[tab + step];
-      if (next) window.location.hash = next.href;
-    },
-    editing === undefined && !settings && !drawer,
-  );
 
   const list = {
     todos: replica.todos,
@@ -91,6 +84,10 @@ export function App({ store }: { store: Store }) {
     }
     setEditing(undefined);
   };
+  const refresh = () => {
+    store.dismissRefused();
+    return store.syncNow();
+  };
   const closeDrawer = useCallback(() => setDrawer(false), []);
   const status = statusText(problem, replica.outbox.length, refused);
 
@@ -102,40 +99,52 @@ export function App({ store }: { store: Store }) {
         <output className={refused || problem === "token refused" ? "status error" : "status"}>
           {status}
         </output>
-        <button
-          type="button"
-          className={syncing ? "icon spin" : "icon"}
-          aria-label="Sync now"
-          onClick={() => {
-            store.dismissRefused();
-            void store.syncNow();
-          }}
-        >
-          ⟳
-        </button>
       </header>
-      <main>
-        {route.page === "topic" ? (
-          <TopicPage topic={route.topic} {...list} />
-        ) : route.page === "done-today" ? (
-          <DoneDayPage {...list} />
-        ) : route.page === "done" ? (
-          <DoneDayPage day={route.day} {...list} />
-        ) : route.page === "history" ? (
-          <HistoryPage todos={replica.todos} />
-        ) : route.page === "pinned" ? (
-          <PinnedPage {...list} />
-        ) : route.page === "topics" ? (
-          <TopicsPage
-            topics={topics}
-            todos={replica.todos}
-            starred={starred}
-            onStar={(topic) => store.toggleStar(topic)}
-          />
-        ) : (
-          <DuePage {...list} />
-        )}
-      </main>
+      {tab < 0 ? (
+        <Pager
+          key="single"
+          active={0}
+          pages={[
+            route.page === "done" ? (
+              <DoneDayPage key="done" day={route.day} {...list} />
+            ) : (
+              <HistoryPage key="history" todos={replica.todos} />
+            ),
+          ]}
+          onSwipe={() => {}}
+          onRefresh={refresh}
+        />
+      ) : (
+        // A topic's page shows in the Topics pane, done today in the Due pane.
+        <Pager
+          key="tabs"
+          active={tab}
+          pages={[
+            route.page === "done-today" ? (
+              <DoneDayPage key="done-today" {...list} />
+            ) : (
+              <DuePage key="due" {...list} />
+            ),
+            <PinnedPage key="pinned" {...list} />,
+            route.page === "topic" ? (
+              <TopicPage key="topic" topic={route.topic} {...list} />
+            ) : (
+              <TopicsPage
+                key="topics"
+                topics={topics}
+                todos={replica.todos}
+                starred={starred}
+                onStar={(topic) => store.toggleStar(topic)}
+              />
+            ),
+          ]}
+          onSwipe={(index) => {
+            const next = TABS[index];
+            if (next) window.location.hash = next.href;
+          }}
+          onRefresh={refresh}
+        />
+      )}
       <button
         type="button"
         className="add"
