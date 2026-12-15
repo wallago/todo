@@ -88,6 +88,23 @@ describe("App", () => {
     expect(await screen.findByText("offline · 1 to send")).toBeDefined();
   });
 
+  test("outside a topic page the topic starts empty and is picked from a list", () => {
+    const store = new Store(
+      storage({ [KEYS.token]: "t", [KEYS.replica]: saved("buy milk", null) }),
+      offline,
+    );
+    render(<App store={store} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add a todo" }));
+    const form = screen.getByRole("dialog", { name: "Add" });
+    const topic = within(form).getByRole("combobox", { name: "Topic" }) as HTMLInputElement;
+    expect(topic.value).toBe("");
+    fireEvent.focus(topic);
+    fireEvent.change(topic, { target: { value: "dem" } });
+    fireEvent.click(within(form).getByRole("option", { name: "projects/demo" }));
+    expect(topic.value).toBe("projects/demo");
+    expect(within(form).queryByRole("listbox")).toBeNull();
+  });
+
   test("pinned todos get their own page, not a Due section", async () => {
     const store = new Store(
       storage({ [KEYS.token]: "t", [KEYS.replica]: saved("water plants", null, true) }),
