@@ -23,6 +23,8 @@ mod agenda;
 mod api_error;
 /// Bearer token.
 mod auth;
+/// The daily digest sent to ntfy.
+mod digest;
 /// `/mcp`.
 mod mcp;
 /// OAuth login for claude.ai connectors.
@@ -93,10 +95,16 @@ fn routes(
         .with_state(state)
 }
 
-/// Start web services. Returns on Ctrl-C or SIGTERM (systemd stop).
+/// Start web services, and the daily digest with `[ntfy]`. Returns on
+/// Ctrl-C or SIGTERM (systemd stop).
 pub(super) async fn start(config: &Config, state: AppState) -> Result<()> {
     let web = config.web.dir.as_deref();
     let mcp_config = &config.mcp;
+    let digest = config
+        .ntfy
+        .as_ref()
+        .map(|ntfy| digest::Sender::new(ntfy, config.server.public_url.as_deref()))
+        .transpose()?;
     let config = &config.server;
     let read = config
         .read_token_file
@@ -130,9 +138,18 @@ pub(super) async fn start(config: &Config, state: AppState) -> Result<()> {
     let listener =
         tokio::net::TcpListener::bind(format!("{}:{}", config.address, config.port)).await?;
     tracing::info!("Server running on {}", listener.local_addr()?);
-    serve(listener, routes(state, mcp_config, tokens, web))
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    let digest = async {
+        match digest {
+            Some(sender) => sender.run(state.clone()).await,
+            None => std::future::pending().await,
+        }
+    };
+    let server = serve(listener, routes(state.clone(), mcp_config, tokens, web))
+        .with_graceful_shutdown(shutdown());
+    tokio::select! {
+        result = server => result?,
+        () = digest => {}
+    }
     Ok(())
 }
 
