@@ -13,13 +13,20 @@ let
   # Default database in the service's StateDirectory.
   defaultDb = "/var/lib/todo/todo.db";
   dbPath = cfg.server.settings.database.path or defaultDb;
-  settings = lib.recursiveUpdate (lib.recursiveUpdate { database.path = defaultDb; } cfg.server.settings) {
-    server =
-      lib.optionalAttrs (cfg.server.tokenFile != null) { token_file = "${credentials}/token"; }
-      // lib.optionalAttrs (cfg.server.readTokenFile != null) {
-        read_token_file = "${credentials}/read-token";
-      };
-  }
+  # `settings.ntfy.token_file`, such as a sops secret: handed over like the token.
+  ntfyTokenFile = cfg.server.settings.ntfy.token_file or null;
+  settings =
+    lib.recursiveUpdate (lib.recursiveUpdate { database.path = defaultDb; } cfg.server.settings)
+      (
+        {
+          server =
+            lib.optionalAttrs (cfg.server.tokenFile != null) { token_file = "${credentials}/token"; }
+            // lib.optionalAttrs (cfg.server.readTokenFile != null) {
+              read_token_file = "${credentials}/read-token";
+            };
+        }
+        // lib.optionalAttrs (ntfyTokenFile != null) { ntfy.token_file = "${credentials}/ntfy-token"; }
+      )
   // lib.optionalAttrs (cfg.server.web != null) { web.dir = "${cfg.server.web}"; };
   configFile = settingsFormat.generate "todo-server.toml" settings;
   vFlag = n: lib.optionalString (n > 0) "-${lib.concatStrings (lib.replicate n "v")}";
@@ -74,11 +81,18 @@ in
             "::1"
             "todo.wallago.xyz"
           ];
+          # Daily digest of due todos, at 09:00 in the system's time zone.
+          ntfy = {
+            url = "http://127.0.0.1:5507";
+            topic = "todo";
+            token_file = "/run/secrets/todo-ntfy-token";
+          };
         };
         description = ''
           Written to config.toml. `database.path` defaults to
           /var/lib/todo/todo.db; if set, it must be absolute: a relative path
-          would resolve inside the Nix store.
+          would resolve inside the Nix store. `ntfy.token_file` is handed to
+          the service as a systemd credential, so it can stay root-only.
         '';
       };
       tokenFile = lib.mkOption {
@@ -162,7 +176,8 @@ in
               lib.optional (cfg.server.tokenFile != null) "token:${cfg.server.tokenFile}"
               ++ lib.optional (
                 cfg.server.readTokenFile != null
-              ) "read-token:${cfg.server.readTokenFile}";
+              ) "read-token:${cfg.server.readTokenFile}"
+              ++ lib.optional (ntfyTokenFile != null) "ntfy-token:${ntfyTokenFile}";
           };
       };
 

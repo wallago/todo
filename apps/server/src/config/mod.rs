@@ -10,6 +10,8 @@ use crate::prelude::*;
 pub(crate) mod database;
 /// MCP settings.
 pub(crate) mod mcp;
+/// Daily ntfy digest settings.
+pub(crate) mod ntfy;
 /// Server settings.
 pub(crate) mod server;
 /// Web app settings.
@@ -31,6 +33,8 @@ pub(crate) struct Config {
     /// Web app config.
     #[serde(default)]
     pub(crate) web: web::WebConfig,
+    /// ntfy topic the daily digest of due todos goes to; none sends nothing.
+    pub(crate) ntfy: Option<ntfy::NtfyConfig>,
 }
 
 impl Config {
@@ -76,6 +80,9 @@ impl Config {
             config.server.read_token_file =
                 config.server.read_token_file.map(|file| dir.join(file));
             config.web.dir = config.web.dir.map(|web| dir.join(web));
+            if let Some(ntfy) = &mut config.ntfy {
+                ntfy.token_file = ntfy.token_file.take().map(|file| dir.join(file));
+            }
         }
         Ok(config)
     }

@@ -10,14 +10,16 @@ edition      = "2024"
 rust-version = "1.88"
 
 [dependencies]
-axum               = "0.8.9"
-base64             = "0.23"
-better-panic       = "0.3.0"
-chrono             = { version = "0.4", default-features = false, features = ["clock"] }
-clap               = { version = "4.6.6", features = ["derive", "env", "wrap_help", "cargo"] }
-dirs               = "7.0.0"
-form_urlencoded    = "1.2"
-hmac               = "0.13"
+axum            = "0.8.9"
+base64          = "0.23"
+better-panic    = "0.3.0"
+chrono          = { version = "0.4", default-features = false, features = ["clock"] }
+clap            = { version = "4.6.6", features = ["derive", "env", "wrap_help", "cargo"] }
+dirs            = "7.0.0"
+form_urlencoded = "1.2"
+hmac            = "0.13"
+# Sends the daily digest to ntfy; same features as todo-client's.
+reqwest            = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
 rmcp               = { version = "3.7.0", features = ["server", "macros", "transport-streamable-http-server"] }
 schemars           = "1"
 serde              = { version = "1.0.229", features = ["derive"] }

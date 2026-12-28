@@ -22,15 +22,15 @@ pub(super) fn routes() -> Router<AppState> {
 
 /// Open todos due today or before.
 #[derive(Debug, Serialize)]
-struct Agenda {
+pub(super) struct Agenda {
     /// Today, in the server's time zone.
     date: NaiveDate,
     /// How many are overdue.
-    overdue: usize,
+    pub(super) overdue: usize,
     /// How many are due today.
-    today: usize,
+    pub(super) today: usize,
     /// One line per todo, ready to show as is.
-    text: String,
+    pub(super) text: String,
     /// Overdue first (oldest first), then today's; higher priority first.
     todos: Vec<AgendaTodo>,
 }
@@ -62,7 +62,7 @@ async fn agenda(State(state): State<AppState>) -> Response {
 
 impl Agenda {
     /// Keeps the open todos due on or before `today`.
-    fn build(todos: Vec<(String, Todo)>, today: NaiveDate) -> Self {
+    pub(super) fn build(todos: Vec<(String, Todo)>, today: NaiveDate) -> Self {
         let mut todos: Vec<AgendaTodo> = todos
             .into_iter()
             .filter(|(_, todo)| !todo.status.is_closed())

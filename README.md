@@ -167,6 +167,25 @@ read_token_file = "read-token"
 
 NixOS: `services.todo.server.readTokenFile`.
 
+## Daily digest (ntfy)
+
+With an `[ntfy]` section, the server sends that same agenda to an ntfy
+topic once a day, at `at` in its time zone (09:00 by default): one notification titled
+`Todos: 2 due today, 1 late`, with the agenda's lines as its text. It comes with high
+priority when something is late, and not at all when nothing is due. A tap opens `click`,
+or `[server] public_url`. If ntfy is out of reach, it tries again every minute for ten minutes.
+
+```toml
+[ntfy]
+url        = "http://127.0.0.1:5507"
+topic      = "todo"
+token_file = "ntfy-token" # an ntfy access token that may write to the topic
+at         = "09:00"
+```
+
+NixOS: `services.todo.server.settings.ntfy`; its `token_file` is handed to the service as a
+systemd credential, so the secret can stay root-only.
+
 ### claude.ai connector (OAuth)
 
 claude.ai custom connectors log in with OAuth, not a fixed header.

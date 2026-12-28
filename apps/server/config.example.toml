@@ -20,3 +20,17 @@ path = "todo.db"
 [mcp]
 # `Host` headers accepted on /mcp. Add your public hostname to serve remote clients.
 allowed_hosts = ["localhost", "127.0.0.1", "::1"]
+
+# Optional: a daily digest of the open todos due today or late, sent to an
+# ntfy topic at `at` (server's time zone). Nothing is sent when nothing is
+# due; it arrives with high priority when something is late.
+# [ntfy]
+# url   = "http://127.0.0.1:5507"
+# topic = "todo"
+# File holding an access token (`tk_...`) that may write to the topic,
+# relative to this file. Without it, the token is read from $TODO_NTFY_TOKEN,
+# and with neither, the digest goes out without one. Never commit the token.
+# token_file = "ntfy-token"
+# Page opened when the digest is tapped. Default: [server] public_url.
+# click = "https://todo.example.com"
+# at    = "09:00"
