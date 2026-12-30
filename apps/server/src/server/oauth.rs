@@ -497,7 +497,6 @@ mod tests {
         let tokens = Tokens {
             oauth: Some(Issuer::new(BASE, main.clone())),
             main,
-            read: Some(Token::from_static("peek")),
         };
         test_router("- [ ] a ^aaaaaa\n", Some(tokens))
     }
@@ -674,13 +673,6 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         let (status, _) = send(&app, get("/mcp", Some(access))).await;
         assert_ne!(status, StatusCode::UNAUTHORIZED);
-        // The agenda takes it as a header, but never in the URL.
-        let (status, _) = send(&app, get("/api/agenda", Some(access))).await;
-        assert_eq!(status, StatusCode::OK);
-        let (status, _) = send(&app, get(&format!("/api/agenda?token={access}"), None)).await;
-        assert_eq!(status, StatusCode::UNAUTHORIZED);
-        let (status, _) = send(&app, get("/api/agenda?token=peek", None)).await;
-        assert_eq!(status, StatusCode::OK);
         let (status, _) = send(&app, get("/api/todos", Some(refresh))).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         // A code is not an access token either.

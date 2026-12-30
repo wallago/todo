@@ -22,7 +22,7 @@ todo/
 todo.db (SQLite)  <-->  server  <--HTTP-->  tui
                           ^
                           +---HTTP--> web app (phone, browser)
-                          +---HTTP--> desk display / phone widget
+                          +---HTTP--> desk display
                           +---HTTP /mcp--> Claude
 ```
 
@@ -145,33 +145,18 @@ claude mcp add --transport http todo https://todo.wallago.xyz/mcp \
 
 In Rust: `todo_client::Client::new(url).with_token(&token)`.
 
-### Read-only token (phone widgets)
+## Daily digest (ntfy)
 
-`GET /api/agenda` lists open todos due today or overdue, overdue first.
-It answers JSON: `date`, `overdue`, `today`, `todos`, and `text` with one line per todo:
+With an `[ntfy]` section, the server sends the open todos due today or overdue to an ntfy
+topic once a day, at `at` in its time zone (09:00 by default): one notification titled
+`Todos: 2 due today, 1 late`, with one line per todo, overdue first:
 
 ```text
 ⚠ Pay rent (2d late)
 • Call the bank
 ```
 
-Widgets like KWGT can't set headers, so `[server] read_token_file` adds a second token
-that `/api/agenda` also takes as `?token=`. It opens nothing else, so a leaked widget can't
-change a todo. The main token stays header-only. Use HTTPS: the URL ends up in proxy logs.
-
-```toml
-[server]
-token_file = "token"
-read_token_file = "read-token"
-```
-
-NixOS: `services.todo.server.readTokenFile`.
-
-## Daily digest (ntfy)
-
-With an `[ntfy]` section, the server sends that same agenda to an ntfy
-topic once a day, at `at` in its time zone (09:00 by default): one notification titled
-`Todos: 2 due today, 1 late`, with the agenda's lines as its text. It comes with high
+It comes with high
 priority when something is late, and not at all when nothing is due. A tap opens `click`,
 or `[server] public_url`. If ntfy is out of reach, it tries again every minute for ten minutes.
 
