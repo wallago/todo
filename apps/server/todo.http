@@ -20,16 +20,6 @@ GET {{host}}/api/topics
 Authorization: Bearer {{token}}
 Accept: application/json
 
-### Open todos due today or overdue (widgets)
-# @name agenda
-GET {{host}}/api/agenda
-Authorization: Bearer {{token}}
-Accept: application/json
-
-### Same, with the read-only token in the URL
-# @name agenda_read_token
-GET {{host}}/api/agenda?token={{read_token}}
-
 ### Everything changed since a sync cursor (0: everything)
 # @name sync
 GET {{host}}/api/sync?since=0

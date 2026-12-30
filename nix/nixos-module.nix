@@ -20,10 +20,7 @@ let
       (
         {
           server =
-            lib.optionalAttrs (cfg.server.tokenFile != null) { token_file = "${credentials}/token"; }
-            // lib.optionalAttrs (cfg.server.readTokenFile != null) {
-              read_token_file = "${credentials}/read-token";
-            };
+            lib.optionalAttrs (cfg.server.tokenFile != null) { token_file = "${credentials}/token"; };
         }
         // lib.optionalAttrs (ntfyTokenFile != null) { ntfy.token_file = "${credentials}/ntfy-token"; }
       )
@@ -47,6 +44,15 @@ let
   };
 in
 {
+
+  imports = [
+    (lib.mkRemovedOptionModule [
+      "services"
+      "todo"
+      "server"
+      "readTokenFile"
+    ] "The read-only token and GET /api/agenda (phone widgets) are gone. Drop the option and its secret.")
+  ];
 
   options.services.todo = {
     package = lib.mkOption {
@@ -114,16 +120,6 @@ in
           for phones and browsers). null: no web app.
         '';
       };
-      readTokenFile = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        example = "/run/agenix/todo-read-token";
-        description = ''
-          File holding a read-only token for GET /api/agenda, also accepted
-          as ?token= (phone widgets like KWGT can't set headers). Use a
-          different value from tokenFile. Needs tokenFile.
-        '';
-      };
     };
 
     firewallInterfaces = lib.mkOption {
@@ -140,10 +136,6 @@ in
         {
           assertion = lib.hasPrefix "/" dbPath;
           message = "services.todo.server.settings.database.path must be an absolute path.";
-        }
-        {
-          assertion = cfg.server.readTokenFile == null || cfg.server.tokenFile != null;
-          message = "services.todo.server.readTokenFile needs services.todo.server.tokenFile.";
         }
       ];
 
@@ -174,9 +166,6 @@ in
           // {
             LoadCredential =
               lib.optional (cfg.server.tokenFile != null) "token:${cfg.server.tokenFile}"
-              ++ lib.optional (
-                cfg.server.readTokenFile != null
-              ) "read-token:${cfg.server.readTokenFile}"
               ++ lib.optional (ntfyTokenFile != null) "ntfy-token:${ntfyTokenFile}";
           };
       };

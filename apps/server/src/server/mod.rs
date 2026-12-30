@@ -17,7 +17,7 @@ use crate::{
     prelude::*,
 };
 
-/// `/api/agenda`.
+/// Open todos due today or overdue, for the digest.
 mod agenda;
 /// Errors answered as JSON.
 mod api_error;
@@ -58,7 +58,7 @@ fn cors() -> CorsLayer {
 }
 
 /// Global server routes. With `tokens`, `/api` and `/mcp` need the main
-/// token (or an OAuth access token); `/api/agenda` also takes the read-only one.
+/// token (or an OAuth access token).
 /// With OAuth on, its login routes are served too. With `web`, the web app
 /// in that folder answers every other path; it needs no token, its API calls do.
 fn routes(
@@ -70,29 +70,18 @@ fn routes(
     let protected = Router::new()
         .merge(todos::routes())
         .nest_service("/mcp", mcp::service(state.clone(), mcp_config));
-    let readable = agenda::routes();
     let mut router = Router::new().route("/health", get(health));
     if let Some(issuer) = tokens.as_ref().and_then(|tokens| tokens.oauth.clone()) {
         router = router.merge(oauth::routes(issuer));
     }
-    let (protected, readable) = match tokens {
-        Some(tokens) => (
-            protected.layer(middleware::from_fn_with_state(
-                tokens.clone(),
-                auth::require,
-            )),
-            readable.layer(middleware::from_fn_with_state(tokens, auth::require_read)),
-        ),
-        None => (protected, readable),
+    let protected = match tokens {
+        Some(tokens) => protected.layer(middleware::from_fn_with_state(tokens, auth::require)),
+        None => protected,
     };
     if let Some(dir) = web {
         router = router.merge(web::routes(dir));
     }
-    router
-        .merge(protected)
-        .merge(readable)
-        .layer(cors())
-        .with_state(state)
+    router.merge(protected).layer(cors()).with_state(state)
 }
 
 /// Start web services, and the daily digest with `[ntfy]`. Returns on
@@ -106,31 +95,21 @@ pub(super) async fn start(config: &Config, state: AppState) -> Result<()> {
         .map(|ntfy| digest::Sender::new(ntfy, config.server.public_url.as_deref()))
         .transpose()?;
     let config = &config.server;
-    let read = config
-        .read_token_file
-        .as_deref()
-        .map(auth::Token::read)
-        .transpose()?;
-    let tokens = match (config.token_file.as_deref(), read) {
-        (Some(main), read) => {
+    let tokens = match config.token_file.as_deref() {
+        Some(main) => {
             let main = auth::Token::read(main)?;
             let oauth = config
                 .public_url
                 .as_deref()
                 .map(|url| oauth::Issuer::new(url, main.clone()));
-            Some(auth::Tokens { main, read, oauth })
+            Some(auth::Tokens { main, oauth })
         }
-        (None, Some(_)) => {
-            return Err(Error::Config(
-                "`read_token_file` needs a `token_file` too".to_owned(),
-            ));
-        }
-        (None, None) if config.public_url.is_some() => {
+        None if config.public_url.is_some() => {
             return Err(Error::Config(
                 "`public_url` turns on OAuth, which needs a `token_file`".to_owned(),
             ));
         }
-        (None, None) => {
+        None => {
             tracing::warn!("no `token_file`: /api and /mcp are open to anyone who can reach them");
             None
         }
@@ -219,7 +198,6 @@ mod tests {
         store.import_vault(dir).expect("import");
         let tokens = auth::Tokens {
             main: auth::Token::from_static("secret"),
-            read: None,
             oauth: None,
         };
         let app = routes(
@@ -238,7 +216,6 @@ mod tests {
     async fn preflight(origin: &str) -> axum::response::Response {
         let tokens = auth::Tokens {
             main: auth::Token::from_static("secret"),
-            read: None,
             oauth: None,
         };
         let (_state, app) = test_router("", Some(tokens));

@@ -77,8 +77,6 @@ impl Config {
         if let Some(dir) = path.parent() {
             config.database.path = dir.join(&config.database.path);
             config.server.token_file = config.server.token_file.map(|file| dir.join(file));
-            config.server.read_token_file =
-                config.server.read_token_file.map(|file| dir.join(file));
             config.web.dir = config.web.dir.map(|web| dir.join(web));
             if let Some(ntfy) = &mut config.ntfy {
                 ntfy.token_file = ntfy.token_file.take().map(|file| dir.join(file));
