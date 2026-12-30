@@ -3,7 +3,7 @@
 use std::cmp::Reverse;
 
 use chrono::NaiveDate;
-use todo_client::{Priority, Todo};
+use todo_client::{Place, Priority, Todo};
 
 /// Open todos due today or before.
 #[derive(Debug)]
@@ -32,7 +32,7 @@ struct AgendaTodo {
 
 impl Agenda {
     /// Keeps the open todos due on or before `today`.
-    pub(super) fn build(todos: Vec<(String, Todo)>, today: NaiveDate) -> Self {
+    pub(super) fn build(todos: Vec<(Place, Todo)>, today: NaiveDate) -> Self {
         let mut todos: Vec<AgendaTodo> = todos
             .into_iter()
             .filter(|(_, todo)| !todo.status.is_closed())
@@ -87,7 +87,7 @@ mod tests {
     /// The agenda of a store holding `md`.
     fn agenda_of(md: &str) -> Agenda {
         let (state, _app) = test_app(md);
-        Agenda::build(state.list_todos(None).expect("todos"), today())
+        Agenda::build(state.list_todos(None, None).expect("todos"), today())
     }
 
     /// A topic with todos due around `today()`.

@@ -1,9 +1,11 @@
 //! Owns the todo database: one SQLite file with topics and todos.
 //!
-//! A topic is a subject (a project, a trip...) named like a path,
-//! `projects/todo/main.md`. Deleting a todo only marks it deleted
-//! (`deleted_at`), so offline clients can learn about it later.
+//! A topic is a subject (a project, a trip...) named by one word, like
+//! `todo`, with tags like `project`. Each todo sits in a subtopic of it,
+//! `main` unless named, so `todo/ui` is a place. Deleting a todo only marks
+//! it deleted (`deleted_at`), so offline clients can learn about it later.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,7 +13,9 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local, NaiveDate, SecondsFormat, TimeZone, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
-use todo_core::{Changes, Id, Recur, Status, Todo, TodoChange, TopicChange};
+use todo_core::{
+    Changes, Id, MAIN, Place, Recur, Status, Todo, TodoChange, TopicChange, TopicInfo,
+};
 use uuid::Uuid;
 
 /// What can go wrong in the store.
@@ -34,8 +38,8 @@ pub enum Error {
     /// Another todo, maybe a deleted one, already has this id.
     #[error("id `{}` is already used", .0.0)]
     DuplicateId(Id),
-    /// The topic name is not a relative `.md` path.
-    #[error("`{0}` is not a topic name: give a path like `projects/dev`")]
+    /// The topic or subtopic name is not one plain word.
+    #[error("`{0}` is not a topic: give one name like `todo`, or `todo/ui` with a subtopic")]
     BadTopic(String),
 }
 
@@ -44,8 +48,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Schema changes, in order. `PRAGMA user_version` counts those applied.
 /// Only ever append: a deployed database already ran the old ones.
-const MIGRATIONS: &[&str] = &[
-    r"
+const MIGRATIONS: &[Migration] = &[
+    Migration::Sql(
+        r"
 -- Sync: every insert or change takes the next number of one counter (see
 -- the triggers), so a client asks for `version > cursor` without trusting
 -- any clock.
@@ -102,7 +107,9 @@ BEGIN
     UPDATE todos SET version = (SELECT version FROM sync_counter) WHERE id = NEW.id;
 END;
 ",
-    r"
+    ),
+    Migration::Sql(
+        r"
 -- Notes are called topics now. Renaming keeps every reference, the triggers'
 -- included; the indexes and triggers are then remade under the new names.
 ALTER TABLE notes RENAME TO topics;
@@ -131,10 +138,44 @@ BEGIN
     UPDATE todos SET version = (SELECT version FROM sync_counter) WHERE id = NEW.id;
 END;
 ",
+    ),
+    Migration::Rust(split_paths),
 ];
-/// Columns read into a [`Todo`] by [`read_todo`]; column 8 is its topic's name.
+
+/// One schema change.
+enum Migration {
+    /// Plain SQL.
+    Sql(&'static str),
+    /// SQL plus data work only Rust can do.
+    Rust(fn(&Transaction<'_>) -> Result<()>),
+}
+
+/// Columns and triggers of migration 3, before [`split_paths`] moves the data.
+const SUBTOPICS: &str = r"
+-- Topics are one word with tags; the rest of the old path is the todo's
+-- subtopic. `moved_to` remembers where an old path went (`todo/main`), so
+-- clients not updated yet still find it.
+ALTER TABLE topics ADD COLUMN tags TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE topics ADD COLUMN moved_to TEXT;
+ALTER TABLE todos ADD COLUMN subtopic TEXT NOT NULL DEFAULT 'main';
+
+DROP TRIGGER topics_version_update;
+DROP TRIGGER todos_version_update;
+CREATE TRIGGER topics_version_update AFTER UPDATE OF name, tags, deleted_at ON topics BEGIN
+    UPDATE sync_counter SET version = version + 1;
+    UPDATE topics SET version = (SELECT version FROM sync_counter) WHERE id = NEW.id;
+END;
+CREATE TRIGGER todos_version_update AFTER UPDATE OF
+    topic_id, subtopic, text, status, priority, due, done, tags, pinned, recur, deleted_at ON todos
+BEGIN
+    UPDATE sync_counter SET version = version + 1;
+    UPDATE todos SET version = (SELECT version FROM sync_counter) WHERE id = NEW.id;
+END;
+";
+/// Columns read into a [`Todo`] by [`read_todo`]; columns 8 and 11 are its
+/// topic's name and its subtopic (see [`read_place`]).
 const TODO_COLUMNS: &str = "t.id, t.text, t.status, t.priority, t.due, t.done, t.tags, \
-    t.created_at, n.name, t.pinned, t.recur";
+    t.created_at, n.name, t.pinned, t.recur, t.subtopic";
 
 /// The todo database.
 #[derive(Debug)]
@@ -180,35 +221,57 @@ impl Store {
         Ok(Self { conn })
     }
 
-    /// Every todo with its topic's name, topic by topic, in the order they were
-    /// added. Only those of `topic` if given.
+    /// Every todo with its place, topic by topic, in the order they were
+    /// added. Only those of `filter` if given: a topic (`todo`, every
+    /// subtopic) or a place (`todo/ui`).
     ///
     /// # Errors
     ///
     /// [`Error::Db`] if the query fails.
-    pub fn todos_by_topic(&self, topic: Option<&str>) -> Result<Vec<(String, Todo)>> {
+    pub fn todos_by_topic(&self, filter: Option<&str>) -> Result<Vec<(Place, Todo)>> {
         let sql = format!(
             "SELECT {TODO_COLUMNS} FROM todos t JOIN topics n ON n.id = t.topic_id
             WHERE t.deleted_at IS NULL AND (?1 IS NULL OR n.name = ?1)
+                AND (?2 IS NULL OR t.subtopic = ?2)
             ORDER BY n.name, t.rowid"
         );
+        let (topic, subtopic) = match filter {
+            None => (None, None),
+            // A bad name matches nothing.
+            Some(filter) => match resolve(&self.conn, filter) {
+                Ok(place) if filter.contains('/') => (Some(place.topic), Some(place.subtopic)),
+                Ok(place) => (Some(place.topic), None),
+                Err(_) => (Some(String::new()), None),
+            },
+        };
         let mut stmt = self.conn.prepare_cached(&sql)?;
-        // A bad name matches nothing.
-        let topic = topic.map(|topic| topic_name(topic).unwrap_or_default());
-        let rows = stmt.query_map([topic], |row| Ok((row.get(8)?, read_todo(row)?)))?;
+        let rows = stmt.query_map(params![topic, subtopic], |row| {
+            Ok((read_place(row)?, read_todo(row)?))
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Every topic's name, todos or not, sorted.
+    /// Every topic, todos or not, sorted, with its tags and the subtopics
+    /// its todos use.
     ///
     /// # Errors
     ///
     /// [`Error::Db`] if the query fails.
-    pub fn topics(&self) -> Result<Vec<String>> {
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT name FROM topics WHERE deleted_at IS NULL ORDER BY name")?;
-        let rows = stmt.query_map([], |row| row.get(0))?;
+    pub fn topics(&self) -> Result<Vec<TopicInfo>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT n.name, n.tags,
+                (SELECT json_group_array(subtopic) FROM (
+                    SELECT DISTINCT subtopic FROM todos
+                    WHERE topic_id = n.id AND deleted_at IS NULL ORDER BY subtopic))
+            FROM topics n WHERE n.deleted_at IS NULL ORDER BY n.name",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(TopicInfo {
+                name: row.get(0)?,
+                tags: json_column(row, 1)?,
+                subtopics: json_column(row, 2)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -221,15 +284,16 @@ impl Store {
         get(&self.conn, id)
     }
 
-    /// Adds a todo to `topic`, creating the topic if it is missing. A todo
-    /// without an id gets a new UUID. Returns it as saved.
+    /// Adds a todo to `place` (`todo`, or `todo/ui` for a subtopic),
+    /// creating the topic if it is missing. A todo without an id gets a new
+    /// UUID. Returns it as saved.
     ///
     /// # Errors
     ///
-    /// [`Error::BadTopic`] if `topic` is not a topic name,
+    /// [`Error::BadTopic`] if `place` is not a topic name,
     /// [`Error::DuplicateId`] if its id is taken, [`Error::Db`] on failure.
-    pub fn add_to(&mut self, topic: &str, mut todo: Todo) -> Result<Todo> {
-        let topic = topic_name(topic)?;
+    pub fn add_to(&mut self, place: &str, mut todo: Todo) -> Result<Todo> {
+        let place = resolve(&self.conn, place)?;
         if todo.id.0.is_empty() {
             todo.id = Id(Uuid::now_v7().to_string());
         }
@@ -238,8 +302,8 @@ impl Store {
         if id_taken(&tx, &todo.id)? {
             return Err(Error::DuplicateId(todo.id));
         }
-        let topic_id = ensure_topic(&tx, &topic, &now)?;
-        insert(&tx, &topic_id, &todo, &now)?;
+        let topic_id = ensure_topic(&tx, &place.topic, &now)?;
+        insert(&tx, &topic_id, &place.subtopic, &todo, &now)?;
         let saved = get(&tx, &todo.id)?.ok_or_else(|| Error::NotFound(todo.id.clone()))?;
         tx.commit()?;
         Ok(saved)
@@ -267,11 +331,12 @@ impl Store {
             let today = todo.done.unwrap_or_else(|| Local::now().date_naive());
             let mut next = recur.follow_up(&todo, today);
             next.id = Id(Uuid::now_v7().to_string());
-            let topic_id: String =
-                tx.query_row("SELECT topic_id FROM todos WHERE id = ?1", [&id.0], |row| {
-                    row.get(0)
-                })?;
-            insert(&tx, &topic_id, &next, &now)?;
+            let (topic_id, subtopic): (String, String) = tx.query_row(
+                "SELECT topic_id, subtopic FROM todos WHERE id = ?1",
+                [&id.0],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )?;
+            insert(&tx, &topic_id, &subtopic, &next, &now)?;
         }
         if todo != before {
             tx.execute(
@@ -293,6 +358,51 @@ impl Store {
         }
         tx.commit()?;
         Ok(todo)
+    }
+
+    /// Moves a todo to `place`: a topic (`todo`, into its `main`) or a
+    /// place (`todo/ui`). The topic is created if missing.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BadTopic`] if `place` is not a topic name,
+    /// [`Error::NotFound`] if no todo has this id, [`Error::Db`] on failure.
+    pub fn move_to(&mut self, id: &Id, place: &str) -> Result<Place> {
+        let place = resolve(&self.conn, place)?;
+        let now = now();
+        let tx = self.conn.transaction()?;
+        if get(&tx, id)?.is_none() {
+            return Err(Error::NotFound(id.clone()));
+        }
+        let topic_id = ensure_topic(&tx, &place.topic, &now)?;
+        tx.execute(
+            "UPDATE todos SET topic_id = ?2, subtopic = ?3, updated_at = ?4
+            WHERE id = ?1 AND (topic_id != ?2 OR subtopic != ?3)",
+            params![id.0, topic_id, place.subtopic, now],
+        )?;
+        tx.commit()?;
+        Ok(place)
+    }
+
+    /// Where a todo is, unless deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Db`] if the query fails.
+    pub fn place_of(&self, id: &Id) -> Result<Option<Place>> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT n.name, t.subtopic FROM todos t JOIN topics n ON n.id = t.topic_id
+                WHERE t.id = ?1 AND t.deleted_at IS NULL",
+            )?
+            .query_row([&id.0], |row| {
+                Ok(Place {
+                    topic: row.get(0)?,
+                    subtopic: row.get(1)?,
+                })
+            })
+            .optional()?)
     }
 
     /// Marks a todo deleted. Returns it.
@@ -326,11 +436,13 @@ impl Store {
         let cursor: i64 = tx.query_row("SELECT version FROM sync_counter", [], |row| row.get(0))?;
         let topics = tx
             .prepare_cached(
-                "SELECT name, deleted_at IS NOT NULL FROM topics WHERE version > ?1 ORDER BY name",
+                "SELECT name, deleted_at IS NOT NULL, tags FROM topics
+                WHERE version > ?1 ORDER BY name",
             )?
             .query_map([since], |row| {
                 Ok(TopicChange {
                     name: row.get(0)?,
+                    tags: json_column(row, 2)?,
                     deleted: row.get(1)?,
                 })
             })?
@@ -345,7 +457,8 @@ impl Store {
             .query_map([since], |row| {
                 Ok(TodoChange {
                     topic: row.get(8)?,
-                    deleted: row.get(11)?,
+                    subtopic: row.get(11)?,
+                    deleted: row.get(12)?,
                     todo: read_todo(row)?,
                 })
             })?
@@ -374,8 +487,9 @@ impl Store {
     /// transaction. Never writes to the vault.
     ///
     /// Safe to run again: todos whose id is already in the database are
-    /// skipped. A task without a `^id` gets one made from its topic, line
-    /// position and text, so it is skipped the next time too.
+    /// skipped. A task without a `^id` gets one made from its note's path,
+    /// line position and text, so it is skipped the next time too. Note
+    /// paths become topics the way migration 3 moved the old ones.
     ///
     /// # Errors
     ///
@@ -408,11 +522,12 @@ impl Store {
                 if id_taken(&tx, &todo.id)? {
                     report.skipped += 1;
                 } else {
-                    insert(&tx, &topic_id, &todo, &now)?;
+                    insert(&tx, &topic_id, MAIN, &todo, &now)?;
                     report.added += 1;
                 }
             }
         }
+        split_paths(&tx)?;
         tx.commit()?;
         Ok(report)
     }
@@ -433,8 +548,11 @@ pub struct Imported {
 fn migrate(conn: &mut Connection) -> Result<()> {
     let done: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let tx = conn.transaction()?;
-    for (n, sql) in (1_i64..).zip(MIGRATIONS).skip_while(|&(n, _)| n <= done) {
-        tx.execute_batch(sql)?;
+    for (n, step) in (1_i64..).zip(MIGRATIONS).skip_while(|&(n, _)| n <= done) {
+        match step {
+            Migration::Sql(sql) => tx.execute_batch(sql)?,
+            Migration::Rust(run) => run(&tx)?,
+        }
         tx.pragma_update(None, "user_version", n)?;
     }
     tx.commit()?;
@@ -490,15 +608,22 @@ fn ensure_topic(tx: &Transaction<'_>, name: &str, now: &str) -> Result<String> {
 }
 
 /// Inserts a todo. Its created date, if any, becomes `created_at`.
-fn insert(tx: &Transaction<'_>, topic_id: &str, todo: &Todo, now: &str) -> Result<()> {
+fn insert(
+    tx: &Transaction<'_>,
+    topic_id: &str,
+    subtopic: &str,
+    todo: &Todo,
+    now: &str,
+) -> Result<()> {
     let created_at = todo.created.map_or_else(|| now.to_owned(), local_midnight);
     tx.execute(
-        "INSERT INTO todos (id, topic_id, text, status, priority, due, done, tags, pinned, recur,
-                            created_at, updated_at)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        "INSERT INTO todos (id, topic_id, subtopic, text, status, priority, due, done, tags,
+                            pinned, recur, created_at, updated_at)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         params![
             todo.id.0,
             topic_id,
+            subtopic,
             todo.text,
             to_sql(todo.status),
             to_sql(todo.priority),
@@ -512,6 +637,20 @@ fn insert(tx: &Transaction<'_>, topic_id: &str, todo: &Todo, now: &str) -> Resul
         ],
     )?;
     Ok(())
+}
+
+/// Reads the place in [`TODO_COLUMNS`].
+fn read_place(row: &Row<'_>) -> rusqlite::Result<Place> {
+    Ok(Place {
+        topic: row.get(8)?,
+        subtopic: row.get(11)?,
+    })
+}
+
+/// A JSON column, like a list of tags.
+fn json_column<T: DeserializeOwned>(row: &Row<'_>, column: usize) -> rusqlite::Result<T> {
+    let text: String = row.get(column)?;
+    serde_json::from_str(&text).map_err(|e| bad_column(column, e))
 }
 
 /// Reads [`TODO_COLUMNS`] into a todo.
@@ -590,24 +729,114 @@ fn local_midnight(date: NaiveDate) -> String {
     local.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-/// A topic's name as stored: `/`-separated parts like `projects/dev`, none
-/// empty or starting with `.`. A trailing `.md` is dropped, so the old vault
-/// paths still find their topic.
-fn topic_name(topic: &str) -> Result<String> {
-    let name = topic.trim();
+/// The place `input` names: `todo`, `todo/ui`, or an old path like
+/// `projects/todo/main` that migration 3 moved. A trailing `.md` is dropped,
+/// so the old vault paths still work.
+fn resolve(conn: &Connection, input: &str) -> Result<Place> {
+    let name = input.trim();
     let name = name.strip_suffix(".md").unwrap_or(name);
-    let clean = !name.is_empty()
-        && name.split('/').all(|part| {
-            !part.is_empty()
-                && part.trim() == part
-                && !part.starts_with('.')
-                && !part.contains(['\\', '\n', '\r'])
-        });
-    if clean {
-        Ok(name.to_owned())
-    } else {
-        Err(Error::BadTopic(topic.to_owned()))
+    if name.contains('/') {
+        let moved: Option<String> = conn
+            .prepare_cached("SELECT moved_to FROM topics WHERE name = ?1 AND moved_to IS NOT NULL")?
+            .query_row([name], |row| row.get(0))
+            .optional()?;
+        if let Some(moved) = moved {
+            return Ok(Place::parse(&moved, None));
+        }
     }
+    let place = Place::parse(name, None);
+    if [&place.topic, &place.subtopic]
+        .into_iter()
+        .all(|part| plain(part))
+    {
+        Ok(place)
+    } else {
+        Err(Error::BadTopic(input.to_owned()))
+    }
+}
+
+/// `true` for a topic or subtopic name: not empty, no `/`, not starting
+/// with `.`.
+fn plain(part: &str) -> bool {
+    !part.is_empty()
+        && part.trim() == part
+        && !part.starts_with('.')
+        && !part.contains(['/', '\\', '\n', '\r'])
+}
+
+/// Migration 3, also run after a vault import: every topic named like a
+/// path becomes one word plus a tag and a subtopic, and its todos move.
+///
+/// `tag/topic/sub` gives topic `topic`, tag `tag` (a plural loses its `s`),
+/// subtopic `sub`. `tag/topic` gives topic `topic` in `main`, unless that
+/// name is already a topic: then the first part is the topic and the second
+/// the subtopic (`work/misc` next to `misc` becomes `work/misc`). The old
+/// topic is marked deleted, with `moved_to` saying where it went.
+fn split_paths(tx: &Transaction<'_>) -> Result<()> {
+    let has_columns: bool = tx
+        .prepare("SELECT 1 FROM pragma_table_info('topics') WHERE name = 'moved_to'")?
+        .exists([])?;
+    if !has_columns {
+        tx.execute_batch(SUBTOPICS)?;
+    }
+    let now = now();
+    let mut paths: Vec<(String, String)> = tx
+        .prepare(
+            "SELECT id, name FROM topics
+            WHERE deleted_at IS NULL AND name LIKE '%/%'",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    // Longer paths first: their topics are taken before a two-part path
+    // checks for a clash.
+    paths.sort_by_key(|(_, name)| (std::cmp::Reverse(name.matches('/').count()), name.clone()));
+    let mut taken: HashSet<String> = tx
+        .prepare("SELECT name FROM topics WHERE deleted_at IS NULL AND name NOT LIKE '%/%'")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (old_id, name) in paths {
+        let parts: Vec<&str> = name.split('/').collect();
+        let (tag, place) = match parts.as_slice() {
+            [tag, topic, sub @ ..] if !sub.is_empty() => (*tag, (*topic, sub.join("-"))),
+            [first, second] if taken.contains(*second) => (*first, (*first, (*second).to_owned())),
+            [tag, topic] => (*tag, (*topic, MAIN.to_owned())),
+            _ => continue,
+        };
+        let tag = tag
+            .strip_suffix('s')
+            .filter(|_| tag.len() > 3 && !tag.ends_with("ss"))
+            .unwrap_or(tag);
+        let (topic, subtopic) = place;
+        taken.insert(topic.to_owned());
+        let topic_id = ensure_topic(tx, topic, &now)?;
+        add_topic_tag(tx, &topic_id, tag)?;
+        tx.execute(
+            "UPDATE todos SET topic_id = ?2, subtopic = ?3, updated_at = ?4 WHERE topic_id = ?1",
+            params![old_id, topic_id, subtopic, now],
+        )?;
+        tx.execute(
+            "UPDATE topics SET deleted_at = ?2, updated_at = ?2, moved_to = ?3 WHERE id = ?1",
+            params![old_id, now, format!("{topic}/{subtopic}")],
+        )?;
+    }
+    Ok(())
+}
+
+/// Adds `tag` to a topic's tags, if it is missing.
+fn add_topic_tag(tx: &Transaction<'_>, topic_id: &str, tag: &str) -> Result<()> {
+    let tags: String =
+        tx.query_row("SELECT tags FROM topics WHERE id = ?1", [topic_id], |row| {
+            row.get(0)
+        })?;
+    let mut tags: Vec<String> = serde_json::from_str(&tags).unwrap_or_default();
+    if !tags.iter().any(|t| t == tag) {
+        tags.push(tag.to_owned());
+        tx.execute(
+            "UPDATE topics SET tags = ?2 WHERE id = ?1",
+            params![topic_id, tags_to_sql(&tags)],
+        )?;
+    }
+    Ok(())
 }
 
 /// Collects `.md` files under `root/dir` as paths relative to `root`.
@@ -657,18 +886,39 @@ mod tests {
         Store::open_in_memory().expect("store")
     }
 
+    /// Every topic's name.
+    fn names(store: &Store) -> Vec<String> {
+        store
+            .topics()
+            .expect("topics")
+            .into_iter()
+            .map(|topic| topic.name)
+            .collect()
+    }
+
+    /// A database that ran the first `n` migrations, with `sql` run after.
+    fn at_version(n: usize, sql: &str) -> Result<Connection> {
+        let conn = Connection::open_in_memory()?;
+        for step in &MIGRATIONS[..n] {
+            if let Migration::Sql(step) = step {
+                conn.execute_batch(step)?;
+            }
+        }
+        conn.pragma_update(None, "user_version", i64::try_from(n).unwrap_or_default())?;
+        conn.execute_batch(sql)?;
+        Ok(conn)
+    }
+
     #[test]
     fn a_database_from_before_topics_keeps_its_notes() -> Result<()> {
-        let conn = Connection::open_in_memory()?;
-        conn.execute_batch(MIGRATIONS[0])?;
-        conn.pragma_update(None, "user_version", 1)?;
-        conn.execute_batch(
+        let conn = at_version(
+            1,
             "INSERT INTO notes (id, name, created_at, updated_at) VALUES ('n', 'home', 'x', 'x');
             INSERT INTO todos (id, note_id, text, status, priority, created_at, updated_at)
             VALUES ('a', 'n', 'water plants', 'todo', 'normal', '2026-10-25T00:00:00Z', 'x');",
         )?;
         let mut store = Store::setup(conn)?;
-        assert_eq!(store.topics()?, ["home"]);
+        assert_eq!(names(&store), ["home"]);
         assert_eq!(store.todos_by_topic(Some("home"))?.len(), 1);
         let before = store.changes(0)?.cursor;
         store.add_to("home", Todo::new(id("b"), "repot", today()))?;
@@ -703,31 +953,159 @@ mod tests {
         todo.id = saved.id.clone();
         assert_eq!(saved, todo);
         assert_eq!(store.get(&saved.id)?, Some(todo));
-        assert_eq!(store.topics()?, ["todo"]);
+        assert_eq!(names(&store), ["todo"]);
         Ok(())
     }
 
     #[test]
     fn topics_are_created_on_first_todo_and_listed_in_order() -> Result<()> {
         let mut store = store();
-        store.add_to("projects/dev", Todo::new(id("b"), "b", today()))?;
+        store.add_to("dev/ui", Todo::new(id("b"), "b", today()))?;
         store.add_to("a.md", Todo::new(id("a"), "a", today()))?;
-        store.add_to("projects/dev", Todo::new(id("c"), "c", today()))?;
-        assert_eq!(store.topics()?, ["a", "projects/dev"]);
+        store.add_to("dev", Todo::new(id("c"), "c", today()))?;
+        assert_eq!(
+            store.topics()?,
+            [
+                TopicInfo {
+                    name: "a".into(),
+                    tags: vec![],
+                    subtopics: vec![MAIN.into()],
+                },
+                TopicInfo {
+                    name: "dev".into(),
+                    tags: vec![],
+                    subtopics: vec![MAIN.into(), "ui".into()],
+                },
+            ]
+        );
         let listed: Vec<(String, String)> = store
             .todos_by_topic(None)?
             .into_iter()
-            .map(|(topic, todo)| (topic, todo.id.0))
+            .map(|(place, todo)| (place.to_string(), todo.id.0))
             .collect();
         assert_eq!(
             listed,
             [
-                ("a".into(), "a".into()),
-                ("projects/dev".into(), "b".into()),
-                ("projects/dev".into(), "c".into()),
+                ("a/main".into(), "a".into()),
+                ("dev/ui".into(), "b".into()),
+                ("dev/main".into(), "c".into()),
             ]
         );
         assert_eq!(store.todos_by_topic(Some("a.md"))?.len(), 1);
+        assert_eq!(
+            store.todos_by_topic(Some("dev"))?.len(),
+            2,
+            "every subtopic"
+        );
+        assert_eq!(store.todos_by_topic(Some("dev/ui"))?.len(), 1);
+        assert_eq!(store.todos_by_topic(Some("x/y/z"))?.len(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn a_todo_moves_to_another_topic_or_subtopic() -> Result<()> {
+        let mut store = store();
+        store.add_to("todo", Todo::new(id("a"), "a", today()))?;
+        let start = store.changes(0)?.cursor;
+        assert_eq!(store.move_to(&id("a"), "todo/ui")?.to_string(), "todo/ui");
+        assert_eq!(store.move_to(&id("a"), "house")?.to_string(), "house/main");
+        assert_eq!(
+            store.place_of(&id("a"))?.map(|p| p.to_string()),
+            Some("house/main".into())
+        );
+        let moved = store.changes(start)?;
+        assert_eq!(
+            (
+                moved.todos[0].topic.as_str(),
+                moved.todos[0].subtopic.as_str()
+            ),
+            ("house", MAIN)
+        );
+        // Moving to where it is changes nothing.
+        let cursor = moved.cursor;
+        store.move_to(&id("a"), "house/main")?;
+        assert_eq!(store.changes(cursor)?.todos, []);
+        assert!(matches!(
+            store.move_to(&id("zzz"), "house"),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            store.move_to(&id("a"), "a/b/c"),
+            Err(Error::BadTopic(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn path_topics_become_topics_with_tags_and_subtopics() -> Result<()> {
+        let names = [
+            "projects/todo/main",
+            "projects/todo/tui",
+            "work/4894_srw",
+            "work/misc",
+            "games/dofus/how_to_make_money",
+            "dev/nix",
+            "misc",
+        ];
+        let sql = names
+            .iter()
+            .enumerate()
+            .map(|(n, name)| {
+                format!(
+                    "INSERT INTO topics (id, name, created_at, updated_at)
+                    VALUES ('t{n}', '{name}', 'x', 'x');
+                    INSERT INTO todos (id, topic_id, text, status, priority, created_at, updated_at)
+                    VALUES ('a{n}', 't{n}', 'in {name}', 'todo', 'normal', '2026-10-25T00:00:00Z', 'x');"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut store = Store::setup(at_version(2, &sql)?)?;
+        let topics: Vec<(String, Vec<String>, Vec<String>)> = store
+            .topics()?
+            .into_iter()
+            .map(|t| (t.name, t.tags, t.subtopics))
+            .collect();
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            topics,
+            [
+                ("4894_srw".into(), s(&["work"]), s(&["main"])),
+                ("dofus".into(), s(&["game"]), s(&["how_to_make_money"])),
+                ("misc".into(), s(&[]), s(&["main"])),
+                ("nix".into(), s(&["dev"]), s(&["main"])),
+                ("todo".into(), s(&["project"]), s(&["main", "tui"])),
+                ("work".into(), s(&["work"]), s(&["misc"])),
+            ]
+        );
+        let place = |store: &Store, id_: &str| {
+            store
+                .place_of(&id(id_))
+                .ok()
+                .flatten()
+                .map(|p| p.to_string())
+        };
+        assert_eq!(place(&store, "a0"), Some("todo/main".into()));
+        assert_eq!(place(&store, "a3"), Some("work/misc".into()));
+        // An old path still finds its new place.
+        store.add_to("projects/todo/tui", Todo::new(id("b"), "b", today()))?;
+        assert_eq!(place(&store, "b"), Some("todo/tui".into()));
+        assert_eq!(store.todos_by_topic(Some("projects/todo/main"))?.len(), 1);
+        // Clients learn the old topics are gone and the todos moved.
+        let changes = store.changes(0)?;
+        assert!(
+            changes
+                .topics
+                .iter()
+                .any(|t| t.name == "projects/todo/main" && t.deleted)
+        );
+        assert!(
+            changes
+                .topics
+                .iter()
+                .any(|t| t.name == "todo" && t.tags == ["project"])
+        );
+        assert!(changes.todos.iter().all(|c| !c.topic.contains('/')));
         Ok(())
     }
 
@@ -739,8 +1117,9 @@ mod tests {
             "/tmp/out",
             ".obsidian/x",
             "a//b",
+            "a/b/c",
             " ",
-            "a/ b",
+            "a/.b",
             "a\\b",
         ] {
             assert!(
@@ -921,7 +1300,8 @@ mod tests {
                 skipped: 0
             }
         );
-        assert_eq!(store.topics()?, ["empty", "projects/dev", "todo"]);
+        assert_eq!(names(&store), ["dev", "empty", "todo"]);
+        assert_eq!(store.topics()?[0].tags, ["project"]);
         let a = store.get(&id("aaaaaa"))?.expect("a");
         assert_eq!(a.due, NaiveDate::from_ymd_opt(2026, 10, 30));
         assert_eq!(a.tags, ["dev"]);

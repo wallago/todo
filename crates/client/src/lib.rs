@@ -16,7 +16,10 @@
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-pub use todo_core::{Changes, Id, Priority, Recur, Status, Todo, TodoChange, TopicChange, Unit};
+pub use todo_core::{
+    Changes, Id, MAIN, Place, Priority, Recur, Status, Todo, TodoChange, TopicChange, TopicInfo,
+    Unit,
+};
 
 /// Request functions.
 #[cfg(feature = "http")]
@@ -46,10 +49,14 @@ pub struct NewTodo {
     /// Tags without the leading `#`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    /// Topic to add it to, like `projects/dev`. Created if missing.
-    /// `note` is its old name, still sent by clients not updated yet.
+    /// Topic to add it to, like `todo`, or `todo/ui` with its subtopic.
+    /// Created if missing. `note` is its old name, still sent by clients
+    /// not updated yet.
     #[serde(alias = "note")]
     pub topic: String,
+    /// Subtopic in `topic`, like `ui`; `main` if left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtopic: Option<String>,
     /// Pin it: being worked on, usually with no due date.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pinned: bool,
@@ -61,9 +68,12 @@ pub struct NewTodo {
 /// Query of `GET /api/todos`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoQuery {
-    /// Only todos in this topic, like `travel/japan`.
+    /// Only todos in this topic, like `todo` (every subtopic) or `todo/ui`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topic: Option<String>,
+    /// Only todos in this subtopic of `topic`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtopic: Option<String>,
 }
 
 /// Query of `GET /api/sync`.
@@ -108,10 +118,17 @@ pub struct TodoPatch {
         skip_serializing_if = "Option::is_none"
     )]
     pub recur: Option<Option<Recur>>,
+    /// Move it to this topic, like `house` (into its `main`) or `todo/ui`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<String>,
+    /// Move it to this subtopic, of `topic` or of the topic it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtopic: Option<String>,
 }
 
 impl TodoPatch {
-    /// Applies the fields that are set to `todo`. Status goes through
+    /// Applies the fields that are set to `todo`, all but the move
+    /// (`topic`, `subtopic`: see [`TodoPatch::place`]). Status goes through
     /// `complete`/`reopen` so the done date stays right. The server and
     /// offline clients both use it, so they agree.
     pub fn apply(self, todo: &mut Todo, today: NaiveDate) {
@@ -145,7 +162,35 @@ impl TodoPatch {
     }
 }
 
+impl TodoPatch {
+    /// Where the todo moves, if it does: `None` when neither `topic` nor
+    /// `subtopic` is set. `current` is where it is now. The result is a
+    /// place string like `todo/ui`, or `topic` as sent (it may be an old
+    /// path the server knows).
+    #[must_use]
+    pub fn place(&self, current: &Place) -> Option<String> {
+        match (&self.topic, &self.subtopic) {
+            (None, None) => None,
+            (Some(topic), None) => Some(topic.clone()),
+            (topic, Some(sub)) => {
+                let topic = topic.as_deref().unwrap_or(&current.topic);
+                Some(Place::parse(topic, Some(sub)).to_string())
+            }
+        }
+    }
+}
+
 impl NewTodo {
+    /// Where it goes, as a place string like `todo/ui`: `topic` as sent
+    /// (it may be an old path the server knows), unless `subtopic` is set.
+    #[must_use]
+    pub fn place(&self) -> String {
+        match &self.subtopic {
+            Some(sub) => Place::parse(&self.topic, Some(sub)).to_string(),
+            None => self.topic.clone(),
+        }
+    }
+
     /// The todo this adds, as the server saves it: trimmed text, created
     /// `today`, open. Its id is `self.id`, or empty for the server to fill.
     #[must_use]
@@ -220,5 +265,33 @@ mod tests {
         let old: NewTodo =
             serde_json::from_str(r#"{"text": "buy milk", "note": "errands"}"#).expect("json");
         assert_eq!(old.topic, "errands", "`note` is still read");
+    }
+
+    #[test]
+    fn a_patch_or_an_add_says_where_the_todo_goes() {
+        let here = Place::parse("todo/ui", None);
+        let patch = |json: &str| serde_json::from_str::<TodoPatch>(json).expect("json");
+        assert_eq!(patch("{}").place(&here), None);
+        assert_eq!(
+            patch(r#"{"subtopic": "server"}"#).place(&here),
+            Some("todo/server".into())
+        );
+        assert_eq!(
+            patch(r#"{"topic": "house"}"#).place(&here),
+            Some("house".into())
+        );
+        assert_eq!(
+            patch(r#"{"topic": "house", "subtopic": "garden"}"#).place(&here),
+            Some("house/garden".into())
+        );
+        let new = |json: &str| serde_json::from_str::<NewTodo>(json).expect("json");
+        assert_eq!(
+            new(r#"{"text": "a", "topic": "todo/ui"}"#).place(),
+            "todo/ui"
+        );
+        assert_eq!(
+            new(r#"{"text": "a", "topic": "todo", "subtopic": "ui"}"#).place(),
+            "todo/ui"
+        );
     }
 }

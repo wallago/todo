@@ -1,5 +1,6 @@
 //! MCP tools, mounted at `/mcp` (Streamable HTTP). They do what the routes do.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use rmcp::handler::server::router::tool::ToolRouter;
@@ -46,8 +47,13 @@ pub(super) struct ListArgs {
     query: Option<String>,
     /// Only todos with this tag, without the `#`.
     tag: Option<String>,
-    /// Only todos in this topic, like `travel/japan`. See `list_topics`.
+    /// Only todos in this topic, like `todo` (every subtopic) or `todo/ui`.
+    /// See `list_topics`.
     topic: Option<String>,
+    /// Only todos in this subtopic of `topic`, like `ui`.
+    subtopic: Option<String>,
+    /// Only todos in topics with this tag, like `project` or `work`.
+    topic_tag: Option<String>,
     /// Only pinned todos (being worked on, usually without a due date).
     #[serde(default)]
     pinned: bool,
@@ -69,11 +75,13 @@ impl ListArgs {
     }
 }
 
-/// A todo and the topic it is in, as `list_todos` shows it.
+/// A todo and the place it is in, as `list_todos` shows it.
 #[derive(Debug, Serialize)]
 struct Listed {
-    /// The topic's name, like `projects/dev`.
+    /// The topic's name, like `todo`.
     topic: String,
+    /// Its subtopic, like `main` or `ui`.
+    subtopic: String,
     /// The todo.
     #[serde(flatten)]
     todo: Todo,
@@ -118,25 +126,43 @@ impl Todos {
 
     /// Lists todos.
     #[tool(
-        description = "List todos with the topic each is in. Open ones only unless `all` is true; filter by text with `query`, by `tag`, by `topic`, or `pinned` only.",
+        description = "List todos with the topic and subtopic each is in. Open ones only unless `all` is true; filter by text with `query`, by `tag`, by `topic` and `subtopic`, by `topic_tag` (a tag of the topic, like `project`), or `pinned` only.",
         annotations(read_only_hint = true)
     )]
     async fn list_todos(&self, Parameters(args): Parameters<ListArgs>) -> Answer {
+        let tagged: Option<HashSet<String>> = match &args.topic_tag {
+            Some(tag) => Some(
+                self.state
+                    .list_topics()
+                    .map_err(err)?
+                    .into_iter()
+                    .filter(|topic| topic.tags.iter().any(|t| t == tag))
+                    .map(|topic| topic.name)
+                    .collect(),
+            ),
+            None => None,
+        };
         json(
             &self
                 .state
-                .list_todos(args.topic.as_deref())
+                .list_todos(args.topic.as_deref(), args.subtopic.as_deref())
                 .map_err(err)?
                 .into_iter()
-                .filter(|(_, todo)| args.keeps(todo))
-                .map(|(topic, todo)| Listed { topic, todo })
+                .filter(|(place, todo)| {
+                    args.keeps(todo) && tagged.as_ref().is_none_or(|t| t.contains(&place.topic))
+                })
+                .map(|(place, todo)| Listed {
+                    topic: place.topic,
+                    subtopic: place.subtopic,
+                    todo,
+                })
                 .collect::<Vec<_>>(),
         )
     }
 
     /// Lists topics.
     #[tool(
-        description = "List the topics, named like paths, e.g. `travel/japan`. Each topic is usually one subject.",
+        description = "List the topics: each has a one-word `name` (e.g. `todo`), `tags` saying what kind it is (e.g. `project`, `work`), and the `subtopics` its todos use (e.g. `main`, `ui`). Each topic is usually one subject.",
         annotations(read_only_hint = true)
     )]
     async fn list_topics(&self) -> Answer {
@@ -145,7 +171,7 @@ impl Todos {
 
     /// Adds a todo.
     #[tool(
-        description = "Add a todo to `topic` (created if missing; see list_topics). `pinned` marks work in progress with no deadline; `recur` (e.g. {\"every\": 1, \"unit\": \"week\"}) makes it come back when completed. It is always tagged `claude`. Returns it with its new id."
+        description = "Add a todo to `topic` (created if missing; see list_topics), in `subtopic` (`main` if left out; `topic: \"todo/ui\"` works too). `pinned` marks work in progress with no deadline; `recur` (e.g. {\"every\": 1, \"unit\": \"week\"}) makes it come back when completed. It is always tagged `claude`. Returns it with its new id."
     )]
     async fn add_todo(&self, Parameters(mut new): Parameters<NewTodo>) -> Answer {
         if !new.tags.iter().any(|tag| tag == CLAUDE_TAG) {
@@ -156,7 +182,7 @@ impl Todos {
 
     /// Changes some fields.
     #[tool(
-        description = "Change a todo. Only the fields given change; `due: null` clears the date.",
+        description = "Change a todo. Only the fields given change; `due: null` clears the date. `topic` and/or `subtopic` move it (a new `topic` alone puts it in that topic's `main`).",
         annotations(idempotent_hint = true)
     )]
     async fn update_todo(&self, Parameters(args): Parameters<UpdateArgs>) -> Answer {
@@ -194,8 +220,9 @@ impl ServerHandler for Todos {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(
-                "Personal todo list, grouped in topics. \
-                Each topic is usually one subject (a project, a trip...): list_topics \
+                "Personal todo list, grouped in topics, each split in subtopics \
+                (`main` holds the general todos). Each topic is usually one subject \
+                (a project, a trip...), with tags like `project`: list_topics \
                 shows them. Call list_todos first to find ids.",
             )
     }
@@ -284,6 +311,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_filters_by_subtopic_and_topic_tag() {
+        let mut store = todo_store::Store::open_in_memory().expect("store");
+        let today = chrono::NaiveDate::default();
+        store
+            .add_to("todo", Todo::new(Id("aaaaaa".into()), "a", today))
+            .expect("add");
+        store
+            .add_to("todo/ui", Todo::new(Id("bbbbbb".into()), "b", today))
+            .expect("add");
+        let todos = Todos::new(AppState::new(store));
+
+        let topics = todos.list_topics().await.expect("topics");
+        assert!(topics.contains(r#""subtopics": ["#), "{topics}");
+        let args = ListArgs {
+            topic: Some("todo".into()),
+            subtopic: Some("ui".into()),
+            ..ListArgs::default()
+        };
+        let listed = todos.list_todos(Parameters(args)).await.expect("todos");
+        assert!(listed.contains(r#""subtopic": "ui""#), "{listed}");
+        assert!(!listed.contains("aaaaaa"), "{listed}");
+        let args = ListArgs {
+            topic_tag: Some("work".into()),
+            ..ListArgs::default()
+        };
+        let listed = todos.list_todos(Parameters(args)).await.expect("todos");
+        assert_eq!(listed.trim(), "[]");
+    }
+
+    #[tokio::test]
     async fn add_tags_claude_once() {
         let store = todo_store::Store::open_in_memory().expect("store");
         let state = AppState::new(store);
@@ -303,7 +360,7 @@ mod tests {
             .await
             .expect("added");
         let tags: Vec<Vec<String>> = state
-            .list_todos(None)
+            .list_todos(None, None)
             .expect("todos")
             .into_iter()
             .map(|(_, todo)| todo.tags)

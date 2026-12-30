@@ -322,6 +322,7 @@ impl Form {
             tags: (self.tags != old.tags).then_some(self.tags),
             pinned: (self.pinned != old.pinned).then_some(self.pinned),
             recur: (self.recur != old.recur).then_some(self.recur),
+            ..TodoPatch::default()
         };
         (patch != TodoPatch::default()).then_some(Action::Change(old.id, patch))
     }

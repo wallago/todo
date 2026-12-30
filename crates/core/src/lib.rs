@@ -245,11 +245,72 @@ pub struct Changes {
 /// A topic in [`Changes`].
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TopicChange {
-    /// Like `projects/dev`.
+    /// One word, like `todo`.
     pub name: String,
+    /// The topic's tags, like `project`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Gone: forget it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
+}
+
+/// A topic as `GET /api/topics` lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+pub struct TopicInfo {
+    /// One word, like `todo`.
+    pub name: String,
+    /// The topic's tags, like `project`.
+    #[serde(default)]
+    pub tags: Vec<String>,
+    /// The subtopics its open or done todos use, sorted.
+    #[serde(default)]
+    pub subtopics: Vec<String>,
+}
+
+/// The subtopic of a todo added without one: a topic's general todos.
+pub const MAIN: &str = "main";
+
+/// Where a todo is: a topic and one of its subtopics.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Place {
+    /// One word, like `todo`.
+    pub topic: String,
+    /// Like `ui`; [`MAIN`] for the topic's general todos.
+    pub subtopic: String,
+}
+
+impl Place {
+    /// Reads `todo` or `todo/ui`. A `subtopic` given apart wins over one
+    /// in `topic`; with neither, it is [`MAIN`].
+    #[must_use]
+    pub fn parse(topic: &str, subtopic: Option<&str>) -> Self {
+        let (topic, inline) = topic
+            .trim()
+            .split_once('/')
+            .map_or((topic.trim(), None), |(topic, sub)| (topic, Some(sub)));
+        let subtopic = subtopic
+            .map(str::trim)
+            .filter(|sub| !sub.is_empty())
+            .or(inline)
+            .unwrap_or(MAIN);
+        Self {
+            topic: topic.trim().to_owned(),
+            subtopic: subtopic.trim().to_owned(),
+        }
+    }
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.topic, self.subtopic)
+    }
+}
+
+/// [`MAIN`], for serde defaults.
+fn main_subtopic() -> String {
+    MAIN.to_owned()
 }
 
 /// A todo in [`Changes`], as it is now.
@@ -257,6 +318,9 @@ pub struct TopicChange {
 pub struct TodoChange {
     /// The topic it's in.
     pub topic: String,
+    /// Its subtopic in that topic.
+    #[serde(default = "main_subtopic")]
+    pub subtopic: String,
     /// Gone: forget it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub deleted: bool,
@@ -419,5 +483,21 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<Todo>(&json)?, todo);
         Ok(())
+    }
+
+    #[test]
+    fn a_place_reads_topic_and_subtopic() {
+        let place = |topic: &str, sub: &str| Place {
+            topic: topic.into(),
+            subtopic: sub.into(),
+        };
+        assert_eq!(Place::parse("todo", None), place("todo", MAIN));
+        assert_eq!(Place::parse(" todo/ui ", None), place("todo", "ui"));
+        assert_eq!(
+            Place::parse("todo/ui", Some("server")),
+            place("todo", "server")
+        );
+        assert_eq!(Place::parse("todo", Some(" ")), place("todo", MAIN));
+        assert_eq!(place("todo", "ui").to_string(), "todo/ui");
     }
 }
