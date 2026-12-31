@@ -26,6 +26,16 @@ GET {{host}}/api/topics
 Authorization: Bearer {{token}}
 Accept: application/json
 
+### Set a topic's tags, or rename it (a name another topic has merges them)
+# @name update_topic
+PATCH {{host}}/api/topics/todo
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "tags": ["project", "perso"]
+}
+
 ### Everything changed since a sync cursor (0: everything)
 # @name sync
 GET {{host}}/api/sync?since=0

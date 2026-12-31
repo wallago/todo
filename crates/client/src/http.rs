@@ -5,7 +5,9 @@ use std::{fmt, time::Duration};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
-use crate::{Changes, ErrorBody, Id, NewTodo, SyncQuery, Todo, TodoPatch, TodoQuery, TopicInfo};
+use crate::{
+    Changes, ErrorBody, Id, NewTodo, SyncQuery, Todo, TodoPatch, TodoQuery, TopicInfo, TopicPatch,
+};
 
 /// What can go wrong when calling the server.
 #[derive(Debug, thiserror::Error)]
@@ -112,6 +114,12 @@ impl Client {
     /// Every topic, with its tags and subtopics.
     pub async fn topics(&self) -> Result<Vec<TopicInfo>> {
         send(self.call(Method::GET, "/api/topics")).await
+    }
+
+    /// Changes a topic's tags or name. Returns it as saved.
+    pub async fn update_topic(&self, name: &str, patch: &TopicPatch) -> Result<TopicInfo> {
+        let url = format!("/api/topics/{name}");
+        send(self.call(Method::PATCH, &url).json(patch)).await
     }
 
     /// Every topic and todo changed since `since`, deleted ones included.
