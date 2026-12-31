@@ -59,6 +59,8 @@ One SQLite file (`[database] path`, created on first start), migrated with `PRAG
 - Migration 3 turned the old path topics into topics: `projects/todo/tui` became topic `todo`, tag `project`, subtopic `tui`;
   `work/4894_srw` became topic `4894_srw`, tag `work`. An old path that clashes (`work/misc` beside `misc`) became `work/misc`.
   Old paths sent by a client still find their new place.
+- `PATCH /api/topics/{name}` (MCP `update_topic`) replaces a topic's `tags` or `rename`s it; renaming onto an existing
+  topic merges the two, and the old name is marked deleted so clients drop it.
 - Deleting only sets `deleted_at`, so offline clients can sync it later. Ids are never reused.
 - Timestamps are RFC 3339 UTC text, so they sort as text.
 

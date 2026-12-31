@@ -12,7 +12,7 @@ use rmcp::transport::streamable_http_server::{
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use todo_client::{Id, NewTodo, Todo, TodoPatch};
+use todo_client::{Id, NewTodo, Todo, TodoPatch, TopicPatch};
 
 use super::api_error::ApiError;
 use crate::app::AppState;
@@ -105,6 +105,17 @@ pub(super) struct UpdateArgs {
     patch: TodoPatch,
 }
 
+/// Arguments of `update_topic`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(transform = todo_core::nullable_any_of)]
+pub(super) struct TopicArgs {
+    /// The topic's name, e.g. `todo`. See `list_topics`.
+    name: String,
+    /// What to change.
+    #[serde(flatten)]
+    patch: TopicPatch,
+}
+
 /// The MCP server: the database plus the tool table.
 #[derive(Clone, Debug)]
 pub(super) struct Todos {
@@ -167,6 +178,20 @@ impl Todos {
     )]
     async fn list_topics(&self) -> Answer {
         json(&self.state.list_topics().map_err(err)?)
+    }
+
+    /// Changes a topic.
+    #[tool(
+        description = "Change a topic: `tags` replaces its tags (e.g. [\"project\", \"perso\"]), `rename` gives it a new name (a name another topic has merges the two; subtopics stay). Returns the topic.",
+        annotations(idempotent_hint = true)
+    )]
+    async fn update_topic(&self, Parameters(args): Parameters<TopicArgs>) -> Answer {
+        json(
+            &self
+                .state
+                .update_topic(&args.name, &args.patch)
+                .map_err(err)?,
+        )
     }
 
     /// Adds a todo.
@@ -308,6 +333,28 @@ mod tests {
         assert!(listed.contains(r#""topic": "travel""#), "{listed}");
         assert!(listed.contains(r#""id": "bbbbbb""#), "{listed}");
         assert!(!listed.contains("aaaaaa"), "{listed}");
+    }
+
+    #[tokio::test]
+    async fn update_topic_sets_tags_for_the_topic_tag_filter() {
+        let mut store = todo_store::Store::open_in_memory().expect("store");
+        store
+            .add_to(
+                "todo",
+                Todo::new(Id("aaaaaa".into()), "a", chrono::NaiveDate::default()),
+            )
+            .expect("add");
+        let todos = Todos::new(AppState::new(store));
+        let args: TopicArgs =
+            serde_json::from_str(r#"{"name": "todo", "tags": ["project"]}"#).expect("json");
+        let saved = todos.update_topic(Parameters(args)).await.expect("updated");
+        assert!(saved.contains(r#""project""#), "{saved}");
+        let args = ListArgs {
+            topic_tag: Some("project".into()),
+            ..ListArgs::default()
+        };
+        let listed = todos.list_todos(Parameters(args)).await.expect("todos");
+        assert!(listed.contains("aaaaaa"), "{listed}");
     }
 
     #[tokio::test]

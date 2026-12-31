@@ -4,10 +4,12 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use chrono::NaiveDate;
-use todo_client::{Changes, Id, NewTodo, Place, SyncQuery, Todo, TodoPatch, TodoQuery, TopicInfo};
+use todo_client::{
+    Changes, Id, NewTodo, Place, SyncQuery, Todo, TodoPatch, TodoQuery, TopicInfo, TopicPatch,
+};
 
 use super::api_error::ApiError;
 use crate::app::AppState;
@@ -19,6 +21,7 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/todos/{id}", get(one).patch(update).delete(remove))
         .route("/api/todos/{id}/complete", post(complete))
         .route("/api/topics", get(topics))
+        .route("/api/topics/{name}", patch(update_topic))
         .route("/api/sync", get(sync))
 }
 
@@ -35,6 +38,16 @@ async fn list(
 /// `GET /api/topics`: every topic, with its tags and subtopics.
 async fn topics(State(state): State<AppState>) -> Result<Json<Vec<TopicInfo>>, ApiError> {
     Ok(Json(state.list_topics()?))
+}
+
+/// `PATCH /api/topics/{name}`: sets the topic's tags or renames it (a name
+/// another topic has merges them). Answers the topic as saved, or 404.
+async fn update_topic(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(patch): Json<TopicPatch>,
+) -> Result<Json<TopicInfo>, ApiError> {
+    Ok(Json(state.update_topic(&name, &patch)?))
 }
 
 /// `GET /api/sync?since=N`: every topic and todo changed after cursor `N`
@@ -117,6 +130,17 @@ impl AppState {
     /// Every topic, with its tags and subtopics.
     pub(super) fn list_topics(&self) -> Result<Vec<TopicInfo>, ApiError> {
         Ok(self.store().topics()?)
+    }
+
+    /// Changes a topic's tags or name.
+    pub(super) fn update_topic(
+        &self,
+        name: &str,
+        patch: &TopicPatch,
+    ) -> Result<TopicInfo, ApiError> {
+        Ok(self
+            .store()
+            .update_topic(name, patch.tags.as_deref(), patch.rename.as_deref())?)
     }
 
     /// Adds a todo to `new.topic`. With an `id`
@@ -365,6 +389,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn patch_topic_sets_tags_and_renames() {
+        let (_state, app) = test_app(NOTE);
+        let patch = json!({"tags": ["project", "perso"]});
+        let (status, body) = send(&app, Method::PATCH, "/api/topics/todo", Some(patch)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["tags"], json!(["project", "perso"]));
+
+        let patch = json!({"rename": "tasks"});
+        let (_, body) = send(&app, Method::PATCH, "/api/topics/todo", Some(patch)).await;
+        assert_eq!(body["name"], "tasks");
+        let (_, body) = send(&app, Method::GET, "/api/todos?topic=tasks", None).await;
+        assert_eq!(body.as_array().map(Vec::len), Some(2), "{body}");
+
+        let patch = json!({"tags": ["two words"]});
+        let (status, _) = send(&app, Method::PATCH, "/api/topics/tasks", Some(patch)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, body) = send(&app, Method::PATCH, "/api/topics/nope", Some(json!({}))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"], "no topic named `nope`");
+    }
+
+    #[tokio::test]
     async fn patch_moves_a_todo() {
         let (state, app) = test_app(NOTE);
         let place = |state: &AppState| {
@@ -543,6 +589,11 @@ mod tests {
         let todo = client.add(&new).await?;
         let names: Vec<String> = client.topics().await?.into_iter().map(|t| t.name).collect();
         assert_eq!(names, ["errands", "todo"]);
+        let tags = TopicPatch {
+            tags: Some(vec!["perso".into()]),
+            ..TopicPatch::default()
+        };
+        assert_eq!(client.update_topic("errands", &tags).await?.tags, ["perso"]);
         assert_eq!(
             client.list_topic("errands/shop").await?,
             std::slice::from_ref(&todo)

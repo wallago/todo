@@ -38,6 +38,12 @@ pub enum Error {
     /// Another todo, maybe a deleted one, already has this id.
     #[error("id `{}` is already used", .0.0)]
     DuplicateId(Id),
+    /// No live topic has this name.
+    #[error("no topic named `{0}`")]
+    NoTopic(String),
+    /// A topic tag is empty, has a space or starts with `#`.
+    #[error("bad topic tag `{0}`: no spaces, no leading #")]
+    BadTag(String),
     /// The topic or subtopic name is not one plain word.
     #[error("`{0}` is not a topic: give one name like `todo`, or `todo/ui` with a subtopic")]
     BadTopic(String),
@@ -405,6 +411,75 @@ impl Store {
             .optional()?)
     }
 
+    /// Changes a topic: replaces its tags if `tags` is given, and renames it
+    /// to `rename` if given. Renaming onto a topic that exists merges the two:
+    /// the todos keep their subtopics, and the tags are joined. The old name
+    /// is marked deleted, so clients drop it; it is free to name a new topic.
+    /// Returns the topic as saved.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::NoTopic`] if no topic has this name, [`Error::BadTopic`] if
+    /// `rename` is not a name, [`Error::BadTag`] for a bad tag,
+    /// [`Error::Db`] on failure.
+    pub fn update_topic(
+        &mut self,
+        name: &str,
+        tags: Option<&[String]>,
+        rename: Option<&str>,
+    ) -> Result<TopicInfo> {
+        if let Some(tag) = tags.unwrap_or_default().iter().find(|tag| !good_tag(tag)) {
+            return Err(Error::BadTag(tag.clone()));
+        }
+        let name = name.trim();
+        let rename = rename.map(str::trim).filter(|new| *new != name);
+        if let Some(new) = rename.filter(|new| !plain(new)) {
+            return Err(Error::BadTopic(new.to_owned()));
+        }
+        let now = now();
+        let tx = self.conn.transaction()?;
+        let mut id: String = tx
+            .query_row(
+                "SELECT id FROM topics WHERE name = ?1 AND deleted_at IS NULL",
+                [name],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or_else(|| Error::NoTopic(name.to_owned()))?;
+        if let Some(new) = rename {
+            let old_tags: String =
+                tx.query_row("SELECT tags FROM topics WHERE id = ?1", [&id], |row| {
+                    row.get(0)
+                })?;
+            let target = ensure_topic(&tx, new, &now)?;
+            for tag in serde_json::from_str::<Vec<String>>(&old_tags).unwrap_or_default() {
+                add_topic_tag(&tx, &target, &tag)?;
+            }
+            tx.execute(
+                "UPDATE todos SET topic_id = ?2, updated_at = ?3 WHERE topic_id = ?1",
+                params![id, target, now],
+            )?;
+            tx.execute(
+                "UPDATE topics SET deleted_at = ?2, updated_at = ?2, moved_to = ?3 WHERE id = ?1",
+                params![id, now, new],
+            )?;
+            id = target;
+        }
+        if let Some(tags) = tags {
+            tx.execute(
+                "UPDATE topics SET tags = ?2, updated_at = ?3 WHERE id = ?1 AND tags != ?2",
+                params![id, tags_to_sql(tags), now],
+            )?;
+        }
+        tx.commit()?;
+        let saved_name = rename.unwrap_or(name);
+        let saved = self
+            .topics()?
+            .into_iter()
+            .find(|topic| topic.name == saved_name);
+        saved.ok_or_else(|| Error::NoTopic(name.to_owned()))
+    }
+
     /// Marks a todo deleted. Returns it.
     ///
     /// # Errors
@@ -591,7 +666,7 @@ fn ensure_topic(tx: &Transaction<'_>, name: &str, now: &str) -> Result<String> {
         Some((id, None)) => Ok(id),
         Some((id, Some(_))) => {
             tx.execute(
-                "UPDATE topics SET deleted_at = NULL, updated_at = ?2 WHERE id = ?1",
+                "UPDATE topics SET deleted_at = NULL, moved_to = NULL, updated_at = ?2 WHERE id = ?1",
                 params![id, now],
             )?;
             Ok(id)
@@ -762,6 +837,11 @@ fn plain(part: &str) -> bool {
         && part.trim() == part
         && !part.starts_with('.')
         && !part.contains(['/', '\\', '\n', '\r'])
+}
+
+/// `true` for a topic tag: not empty, no space, no leading `#`.
+fn good_tag(tag: &str) -> bool {
+    !tag.is_empty() && !tag.starts_with('#') && !tag.contains(char::is_whitespace)
 }
 
 /// Migration 3, also run after a vault import: every topic named like a
@@ -1031,6 +1111,54 @@ mod tests {
         ));
         assert!(matches!(
             store.move_to(&id("a"), "a/b/c"),
+            Err(Error::BadTopic(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn a_topic_gets_tags_and_a_new_name() -> Result<()> {
+        let mut store = store();
+        store.add_to("todo/ui", Todo::new(id("a"), "a", today()))?;
+        store.add_to("dev", Todo::new(id("b"), "b", today()))?;
+        let tags = vec!["project".to_owned(), "perso".to_owned()];
+        let saved = store.update_topic("todo", Some(&tags), None)?;
+        assert_eq!(saved.tags, tags);
+        let start = store.changes(0)?.cursor;
+
+        // Renaming moves the todos and tells clients the old name is gone.
+        let saved = store.update_topic("todo", None, Some("tasks"))?;
+        assert_eq!(
+            (saved.name.as_str(), saved.tags.clone()),
+            ("tasks", tags.clone())
+        );
+        let changes = store.changes(start)?;
+        assert!(changes.topics.iter().any(|t| t.name == "todo" && t.deleted));
+        assert_eq!(changes.todos[0].topic, "tasks");
+        assert_eq!(changes.todos[0].subtopic, "ui", "subtopics stay");
+        store.add_to("tasks", Todo::new(id("c"), "c", today()))?;
+        assert_eq!(names(&store), ["dev", "tasks"]);
+
+        // Renaming onto a topic merges them.
+        store.update_topic("tasks", None, Some("dev"))?;
+        assert_eq!(names(&store), ["dev"]);
+        assert_eq!(store.topics()?[0].tags, tags);
+        assert_eq!(store.todos_by_topic(Some("dev"))?.len(), 3);
+        // And the old name can come back as a topic of its own.
+        store.add_to("tasks", Todo::new(id("d"), "d", today()))?;
+        assert_eq!(names(&store), ["dev", "tasks"]);
+
+        assert!(matches!(
+            store.update_topic("nope", None, None),
+            Err(Error::NoTopic(_))
+        ));
+        let bad = vec!["two words".to_owned()];
+        assert!(matches!(
+            store.update_topic("dev", Some(&bad), None),
+            Err(Error::BadTag(_))
+        ));
+        assert!(matches!(
+            store.update_topic("dev", None, Some("a/b")),
             Err(Error::BadTopic(_))
         ));
         Ok(())

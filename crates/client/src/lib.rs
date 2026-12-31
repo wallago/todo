@@ -76,6 +76,19 @@ pub struct TodoQuery {
     pub subtopic: Option<String>,
 }
 
+/// Body of `PATCH /api/topics/{name}`. Fields left out stay as they are.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(transform = todo_core::nullable_any_of))]
+pub struct TopicPatch {
+    /// New tags, replacing the old ones, like `["project", "perso"]`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    /// New name. A name another topic has merges the two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rename: Option<String>,
+}
+
 /// Query of `GET /api/sync`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncQuery {
