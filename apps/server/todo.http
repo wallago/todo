@@ -10,11 +10,17 @@ Accept: application/json
 
 ### Todos of one topic
 # @name list_topic
-GET {{host}}/api/todos?topic=projects/dev
+GET {{host}}/api/todos?topic=todo
 Authorization: Bearer {{token}}
 Accept: application/json
 
-### Every topic
+### Todos of one subtopic
+# @name list_subtopic
+GET {{host}}/api/todos?topic=todo&subtopic=ui
+Authorization: Bearer {{token}}
+Accept: application/json
+
+### Every topic, with its tags and subtopics
 # @name topics
 GET {{host}}/api/topics
 Authorization: Bearer {{token}}
@@ -54,7 +60,8 @@ Content-Type: application/json
 
 {
   "text": "Plan the enclosure",
-  "topic": "projects/dongle"
+  "topic": "dongle",
+  "subtopic": "case"
 }
 
 ### Add a pinned, weekly todo with no due date
@@ -79,6 +86,17 @@ Content-Type: application/json
   "text": "Reply to Marc about the invoice",
   "status": "in_progress",
   "due": null
+}
+
+### Move it to another topic or subtopic
+# @name move
+PATCH {{host}}/api/todos/a1b2c3
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "topic": "todo",
+  "subtopic": "ui"
 }
 
 ### Tick it (safe to retry)

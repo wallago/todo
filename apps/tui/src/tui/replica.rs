@@ -304,6 +304,7 @@ mod tests {
     fn change(topic: &str, todo: Todo, deleted: bool) -> TodoChange {
         TodoChange {
             topic: topic.into(),
+            subtopic: todo_client::MAIN.into(),
             deleted,
             todo,
         }
@@ -402,10 +403,12 @@ mod tests {
         update.topics = vec![
             TopicChange {
                 name: "errands".into(),
+                tags: Vec::new(),
                 deleted: false,
             },
             TopicChange {
                 name: "home".into(),
+                tags: Vec::new(),
                 deleted: false,
             },
         ];
@@ -422,6 +425,7 @@ mod tests {
         );
         gone.topics = vec![TopicChange {
             name: "home".into(),
+            tags: Vec::new(),
             deleted: true,
         }];
         replica.merge(gone, 2);

@@ -47,14 +47,18 @@ Commits are checked as Conventional Commits.
 
 One SQLite file (`[database] path`, created on first start), migrated with `PRAGMA user_version`.
 
-- `topics`: `id` (UUID), `name` (unique, like `projects/todo/main`), `created_at`, `updated_at`, `deleted_at`.
-- `todos`: `id`, `topic_id`, `text`, `status`, `priority`, `due`, `done`, `tags` (JSON list),
+- `topics`: `id` (UUID), `name` (unique, one word like `todo`), `tags` (JSON list, like `["project"]`),
+  `moved_to` (where an old path topic went), `created_at`, `updated_at`, `deleted_at`.
+- `todos`: `id`, `topic_id`, `subtopic` (like `ui`; `main` by default), `text`, `status`, `priority`, `due`, `done`, `tags` (JSON list),
   `pinned`, `recur` (JSON, like `{"every": 2, "unit": "week"}`), `created_at`, `updated_at`, `deleted_at`.
 - Pinned: being worked on, usually with no due date; listed first in the TUI.
 - Recurring: completing one adds the next, due one interval after its due date (or after today).
   The done one stops recurring, so reopening it can't add a second copy.
 - New ids are UUIDv7 (or the client's own UUID); todos imported from Obsidian keep their `^abc123` block id.
-- Topic names are `/`-separated paths without `.md`, like `projects/todo/main`; a trailing `.md` sent by a client is dropped.
+- A place is a topic and a subtopic, written `todo/ui`; `todo` alone means `todo/main`. A trailing `.md` sent by a client is dropped.
+- Migration 3 turned the old path topics into topics: `projects/todo/tui` became topic `todo`, tag `project`, subtopic `tui`;
+  `work/4894_srw` became topic `4894_srw`, tag `work`. An old path that clashes (`work/misc` beside `misc`) became `work/misc`.
+  Old paths sent by a client still find their new place.
 - Deleting only sets `deleted_at`, so offline clients can sync it later. Ids are never reused.
 - Timestamps are RFC 3339 UTC text, so they sort as text.
 

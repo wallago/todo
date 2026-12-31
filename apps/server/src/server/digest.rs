@@ -157,7 +157,7 @@ impl Sender {
     /// Sends today's digest, if anything is due, trying again every minute
     /// for a while if ntfy is out of reach.
     async fn send_today(&self, state: &AppState) {
-        let todos = match state.list_todos(None) {
+        let todos = match state.list_todos(None, None) {
             Ok(todos) => todos,
             Err(error) => {
                 tracing::warn!("No digest today: can't list todos: {error:?}");

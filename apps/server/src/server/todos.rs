@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use chrono::NaiveDate;
-use todo_client::{Changes, Id, NewTodo, SyncQuery, Todo, TodoPatch, TodoQuery};
+use todo_client::{Changes, Id, NewTodo, Place, SyncQuery, Todo, TodoPatch, TodoQuery, TopicInfo};
 
 use super::api_error::ApiError;
 use crate::app::AppState;
@@ -22,17 +22,18 @@ pub(super) fn routes() -> Router<AppState> {
         .route("/api/sync", get(sync))
 }
 
-/// `GET /api/todos`: every todo, or only those of `?topic=`.
+/// `GET /api/todos`: every todo, or only those of `?topic=` (and
+/// `&subtopic=`).
 async fn list(
     State(state): State<AppState>,
     Query(query): Query<TodoQuery>,
 ) -> Result<Json<Vec<Todo>>, ApiError> {
-    let todos = state.list_todos(query.topic.as_deref())?;
+    let todos = state.list_todos(query.topic.as_deref(), query.subtopic.as_deref())?;
     Ok(Json(todos.into_iter().map(|(_, todo)| todo).collect()))
 }
 
-/// `GET /api/topics`: every topic's name, like `projects/dev`.
-async fn topics(State(state): State<AppState>) -> Result<Json<Vec<String>>, ApiError> {
+/// `GET /api/topics`: every topic, with its tags and subtopics.
+async fn topics(State(state): State<AppState>) -> Result<Json<Vec<TopicInfo>>, ApiError> {
     Ok(Json(state.list_topics()?))
 }
 
@@ -99,13 +100,22 @@ async fn remove(
 
 /// What the routes and the MCP tools both do.
 impl AppState {
-    /// Every todo with its topic's name, or only those of `topic`.
-    pub(super) fn list_todos(&self, topic: Option<&str>) -> Result<Vec<(String, Todo)>, ApiError> {
-        Ok(self.store().todos_by_topic(topic)?)
+    /// Every todo with its place, or only those of `topic` (`todo` or
+    /// `todo/ui`), or of `subtopic` in it.
+    pub(super) fn list_todos(
+        &self,
+        topic: Option<&str>,
+        subtopic: Option<&str>,
+    ) -> Result<Vec<(Place, Todo)>, ApiError> {
+        let filter = topic.map(|topic| match subtopic {
+            Some(sub) => Place::parse(topic, Some(sub)).to_string(),
+            None => topic.to_owned(),
+        });
+        Ok(self.store().todos_by_topic(filter.as_deref())?)
     }
 
-    /// Every topic's name.
-    pub(super) fn list_topics(&self) -> Result<Vec<String>, ApiError> {
+    /// Every topic, with its tags and subtopics.
+    pub(super) fn list_topics(&self) -> Result<Vec<TopicInfo>, ApiError> {
         Ok(self.store().topics()?)
     }
 
@@ -125,14 +135,22 @@ impl AppState {
             }
         }
         let todo = new.to_todo(today());
-        Ok((self.store().add_to(&new.topic, todo)?, true))
+        Ok((self.store().add_to(&new.place(), todo)?, true))
     }
 
-    /// Changes the fields that are set in `patch`.
+    /// Changes the fields that are set in `patch`, and moves the todo if
+    /// `topic` or `subtopic` is set.
     pub(super) fn update_todo(&self, id: &Id, patch: TodoPatch) -> Result<Todo, ApiError> {
         check(patch.text.as_deref(), patch.tags.as_deref())?;
         let today = today();
-        Ok(self.store().update(id, |todo| patch.apply(todo, today))?)
+        let mut store = self.store();
+        let current = store
+            .place_of(id)?
+            .ok_or_else(|| ApiError::not_found(&id.0))?;
+        if let Some(place) = patch.place(&current) {
+            store.move_to(id, &place)?;
+        }
+        Ok(store.update(id, |todo| patch.apply(todo, today))?)
     }
 
     /// Ticks a todo.
@@ -249,22 +267,41 @@ mod tests {
         assert_eq!(todo.priority, todo_client::Priority::High);
         assert_eq!(todo.created, Some(today()));
         assert_eq!(todo.tags, ["errand"]);
-        let saved = state.list_todos(Some("todo")).expect("todos");
+        let saved = state.list_todos(Some("todo"), None).expect("todos");
         assert_eq!(saved.last().map(|(_, t)| t), Some(&todo));
     }
 
     #[tokio::test]
     async fn add_can_target_another_topic() {
         let (_state, app) = test_app(NOTE);
-        let new = json!({"text": "ship it", "topic": "projects/dev"});
+        let new = json!({"text": "ship it", "topic": "dev/ui"});
+        let (status, _) = send(&app, Method::POST, "/api/todos", Some(new)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let new = json!({"text": "deploy", "topic": "dev", "subtopic": "server"});
         let (status, _) = send(&app, Method::POST, "/api/todos", Some(new)).await;
         assert_eq!(status, StatusCode::CREATED);
 
         let (_, body) = send(&app, Method::GET, "/api/topics", None).await;
-        assert_eq!(body, json!(["projects/dev", "todo"]));
-        let (_, body) = send(&app, Method::GET, "/api/todos?topic=projects/dev", None).await;
+        assert_eq!(
+            body,
+            json!([
+                {"name": "dev", "tags": [], "subtopics": ["server", "ui"]},
+                {"name": "todo", "tags": [], "subtopics": ["main"]},
+            ])
+        );
+        let (_, body) = send(&app, Method::GET, "/api/todos?topic=dev/ui", None).await;
         assert_eq!(body.as_array().map(Vec::len), Some(1), "{body}");
         assert_eq!(body[0]["text"], "ship it");
+        let (_, body) = send(
+            &app,
+            Method::GET,
+            "/api/todos?topic=dev&subtopic=server",
+            None,
+        )
+        .await;
+        assert_eq!(body[0]["text"], "deploy", "{body}");
+        let (_, body) = send(&app, Method::GET, "/api/todos?topic=dev", None).await;
+        assert_eq!(body.as_array().map(Vec::len), Some(2), "{body}");
 
         let new = json!({"text": "x", "topic": "../outside.md"});
         let (status, body) = send(&app, Method::POST, "/api/todos", Some(new)).await;
@@ -325,6 +362,41 @@ mod tests {
         .await;
         assert_eq!(body["status"], "todo");
         assert_eq!(body.get("done"), None);
+    }
+
+    #[tokio::test]
+    async fn patch_moves_a_todo() {
+        let (state, app) = test_app(NOTE);
+        let place = |state: &AppState| {
+            state
+                .store()
+                .place_of(&Id("aaaaaa".into()))
+                .ok()
+                .flatten()
+                .map(|p| p.to_string())
+        };
+        let (status, _) = send(
+            &app,
+            Method::PATCH,
+            "/api/todos/aaaaaa",
+            Some(json!({"subtopic": "ui", "text": "a2"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(place(&state), Some("todo/ui".into()));
+        let patch = json!({"topic": "house"});
+        send(&app, Method::PATCH, "/api/todos/aaaaaa", Some(patch)).await;
+        assert_eq!(place(&state), Some("house/main".into()));
+        let patch = json!({"topic": "house", "subtopic": "garden"});
+        send(&app, Method::PATCH, "/api/todos/aaaaaa", Some(patch)).await;
+        assert_eq!(place(&state), Some("house/garden".into()));
+
+        let patch = json!({"topic": "a/b/c"});
+        let (status, _) = send(&app, Method::PATCH, "/api/todos/aaaaaa", Some(patch)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let patch = json!({"subtopic": "x"});
+        let (status, _) = send(&app, Method::PATCH, "/api/todos/zzzzzz", Some(patch)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -469,7 +541,8 @@ mod tests {
             ..NewTodo::default()
         };
         let todo = client.add(&new).await?;
-        assert_eq!(client.topics().await?, ["errands/shop", "todo"]);
+        let names: Vec<String> = client.topics().await?.into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["errands", "todo"]);
         assert_eq!(
             client.list_topic("errands/shop").await?,
             std::slice::from_ref(&todo)
@@ -482,7 +555,8 @@ mod tests {
         assert_eq!(client.update(&Id("aaaaaa".into()), &patch).await?.due, None);
         assert_eq!(client.complete(&todo.id).await?.status, Status::Done);
         let synced = client.sync(0).await?;
-        assert!(synced.topics.iter().any(|n| n.name == "errands/shop"));
+        assert!(synced.topics.iter().any(|n| n.name == "errands"));
+        assert!(synced.todos.iter().any(|c| c.subtopic == "shop"));
         client.remove(&todo.id).await?;
         assert!(client.get(&todo.id).await.is_err_and(|e| e.is_not_found()));
         let after = client.sync(synced.cursor).await?;

@@ -5,7 +5,7 @@ use std::{fmt, time::Duration};
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 
-use crate::{Changes, ErrorBody, Id, NewTodo, SyncQuery, Todo, TodoPatch, TodoQuery};
+use crate::{Changes, ErrorBody, Id, NewTodo, SyncQuery, Todo, TodoPatch, TodoQuery, TopicInfo};
 
 /// What can go wrong when calling the server.
 #[derive(Debug, thiserror::Error)]
@@ -104,12 +104,13 @@ impl Client {
     pub async fn list_topic(&self, topic: &str) -> Result<Vec<Todo>> {
         let query = TodoQuery {
             topic: Some(topic.to_owned()),
+            subtopic: None,
         };
         send(self.request(Method::GET, None).query(&query)).await
     }
 
-    /// Every topic's name, like `projects/dev`.
-    pub async fn topics(&self) -> Result<Vec<String>> {
+    /// Every topic, with its tags and subtopics.
+    pub async fn topics(&self) -> Result<Vec<TopicInfo>> {
         send(self.call(Method::GET, "/api/topics")).await
     }
 
